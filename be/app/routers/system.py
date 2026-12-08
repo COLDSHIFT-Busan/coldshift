@@ -21,7 +21,7 @@ from sse_starlette.sse import EventSourceResponse
 from coldshift_ai import __version__ as ai_version
 
 from .. import config
-from ..deps import Actor, get_actor
+from ..deps import Actor, get_actor, require
 from ..events import broker
 from ..models import Me, Role
 from ..services import demo
@@ -32,9 +32,9 @@ router = APIRouter(tags=["system"])
 
 # 역할별 탭 — 권한 없는 화면은 탭에서 숨긴다
 TABS: dict[Role, list[str]] = {
-    Role.TERMINAL: ["forecast", "schedule", "verify"],
+    Role.TERMINAL: ["forecast", "schedule", "yard", "verify"],
     Role.INVESTOR: ["investor", "settlement", "verify"],
-    Role.OPERATOR: ["forecast", "schedule", "settlement", "investor", "verify", "admin"],
+    Role.OPERATOR: ["forecast", "schedule", "yard", "settlement", "investor", "verify", "admin"],
     Role.PUBLIC: ["verify"],
 }
 
@@ -66,8 +66,11 @@ class ResetRequest(BaseModel):
     wallet: str | None = None
 
 
-@router.post("/demo/reset")
-def post_reset(body: ResetRequest | None = None):
+demo_router = APIRouter(prefix="/demo", tags=["demo"])
+
+
+@demo_router.post("/reset")
+def post_reset(body: ResetRequest | None = None, _: Actor = Depends(require(Role.OPERATOR))):
     """시연 초기화 — 내일 순서표 v1, 투자자 보유, 지난달 정산 확정 상태로 되돌린다."""
     store = demo.reset(body.wallet if body else None)
     latest = store.latest_schedule(config.DEMO_DAY)
@@ -79,8 +82,8 @@ def post_reset(body: ResetRequest | None = None):
     }
 
 
-@router.post("/demo/events/{event_id}")
-def post_demo_event(event_id: str, actor: Actor = Depends(get_actor), store: Store = Depends(get_store)):
+@demo_router.post("/events/{event_id}")
+def post_demo_event(event_id: str, actor: Actor = Depends(require(Role.TERMINAL)), store: Store = Depends(get_store)):
     rec = demo.trigger_event(store, event_id, actor.name)
     return {"schedule_id": rec.schedule_id, "supersedes": rec.supersedes, "changed_count": len(rec.changed_ids)}
 

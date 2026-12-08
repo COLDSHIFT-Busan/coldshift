@@ -5,6 +5,7 @@
     X-Role    terminal | investor | operator | public   (없으면 public)
     X-Wallet  투자자 지갑 주소 (투자자 화면에서만 필요)
 
+머리글은 누구나 꾸밀 수 있으므로 시연 전용이다. COLDSHIFT_MOCK_AUTH=0 이면 머리글을 무시하고 전부 public.
 실서비스 단계에서는 Supabase Auth 토큰 + 본인 확인 결과로 같은 Actor 를 만든다.
 라우터는 require(...) 만 쓰므로 인증 방식이 바뀌어도 라우터 코드는 그대로다.
 """
@@ -15,6 +16,7 @@ from dataclasses import dataclass
 
 from fastapi import Depends, Header, HTTPException, status
 
+from . import config
 from .models import Role
 
 
@@ -33,6 +35,8 @@ def get_actor(
     x_role: str | None = Header(default=None, description="terminal · investor · operator · public"),
     x_wallet: str | None = Header(default=None, description="투자자 지갑 주소"),
 ) -> Actor:
+    if not config.MOCK_AUTH:  # 모의 인증을 끈 배포 — 머리글을 믿지 않는다
+        return Actor(role=Role.PUBLIC, wallet=None)
     try:
         role = Role(x_role) if x_role else Role.PUBLIC
     except ValueError:

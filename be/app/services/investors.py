@@ -147,7 +147,15 @@ def subscribe(store: Store, wallet: str, req: SubscriptionRequest) -> Subscripti
 
 
 def distributions_of(store: Store, wallet: str) -> list[Distribution]:
-    return sorted((d for d in store.distributions if d.wallet == wallet), key=lambda d: d.month)
+    """지갑의 월별 배분. 같은 달이 정정돼 여러 버전이 확정됐으면 최신 확정 버전만 센다(이중 지급 방지).
+
+    이전 버전의 배분 행은 지우지 않고(추가 전용) 집계에서만 뺀다.
+    """
+    latest: dict[str, int] = {}
+    for d in store.distributions:
+        latest[d.month] = max(latest.get(d.month, 0), d.settlement_version)
+    return sorted((d for d in store.distributions if d.wallet == wallet and d.settlement_version == latest[d.month]),
+                  key=lambda d: d.month)
 
 
 def portfolio(store: Store, wallet: str) -> Portfolio:

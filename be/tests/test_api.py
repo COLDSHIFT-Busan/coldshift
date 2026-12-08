@@ -181,6 +181,21 @@ def test_시연자_지갑에_지난달_배분이_보인다(client):
     assert prod["tokens_available"] == config.TOKEN_SUPPLY - 6 * 9000 - 1000
 
 
+def test_정정_확정은_이전_버전_배분을_대체한다(client):
+    before = client.get("/distributions", headers=investor()).json()
+    client.post(f"/admin/settlements/{MONTH}/build", headers=OPERATOR)
+    assert client.post(f"/admin/settlements/{MONTH}/confirm", headers=OPERATOR).status_code == 200
+    after = client.get("/distributions", headers=investor()).json()
+    assert len(after) == len(before) == 1 and after[0]["settlement_version"] == 2
+    pf = client.get("/portfolio", headers=investor()).json()
+    assert pf["cumulative_distribution_won"] == after[0]["amount_won"]
+
+
+def test_시연_경로_권한(client):
+    assert client.post("/demo/events/EV-DELAY-01", headers=PUBLIC).status_code == 403
+    assert client.post("/demo/reset", headers=investor()).status_code == 403
+
+
 # ── 감사 기록 ─────────────────────────────────────────────────────────
 
 

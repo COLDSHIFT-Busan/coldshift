@@ -24,6 +24,13 @@ SCHEDULER_ENABLED = os.getenv("COLDSHIFT_SCHEDULER", "0") == "1"
 USE_MILP = os.getenv("COLDSHIFT_USE_MILP", "1") == "1"
 SOLVER_TIME_LIMIT_S = float(os.getenv("COLDSHIFT_SOLVER_TIME_LIMIT_S", "5"))
 
+# 모의 인증(X-Role · X-Wallet 머리글) 허용 여부. 머리글은 누구나 꾸밀 수 있으므로 시연 전용이다.
+# 0 이면 모든 요청을 public 으로 본다 — 실인증(Supabase Auth JWT) 연동 전까지 공개 배포 시 끌 것
+MOCK_AUTH = os.getenv("COLDSHIFT_MOCK_AUTH", "1") == "1"
+
+# 시연 제어 경로(/demo/*) 노출 여부
+DEMO_ENDPOINTS = os.getenv("COLDSHIFT_DEMO_ENDPOINTS", "1") == "1"
+
 # 정산 원본 파일 보관 위치 (Supabase Storage 연동 전까지 로컬 폴더)
 RECORDS_DIR = os.getenv("COLDSHIFT_RECORDS_DIR", os.path.join(os.path.dirname(__file__), "..", "data", "records"))
 

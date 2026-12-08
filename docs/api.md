@@ -9,7 +9,7 @@ FastAPI 자동 문서: `http://localhost:8000/docs`. 모든 응답은 JSON, 금�
 | `X-Role` | `terminal` 터미널 담당자 · `investor` 투자자 · `operator` 운영사 · `public` 누구나 (없으면 public) |
 | `X-Wallet` | 투자자 지갑 주소 (투자자 API) |
 
-운영사는 모든 화면을 볼 수 있다. 실서비스 단계에서 Supabase Auth 토큰으로 바꾼다(`app/deps.py` 만 수정).
+머리글은 누구나 꾸밀 수 있으므로 **시연 전용**이다. 운영사는 모든 화면을 볼 수 있다. 실서비스 단계에서 Supabase Auth 토큰으로 바꾼다(`app/deps.py` 만 수정).
 
 ## 화면별 API
 
@@ -74,8 +74,8 @@ const hex = [...new Uint8Array(await crypto.subtle.digest("SHA-256", buf))]
 
 | 경로 | 내용 |
 | --- | --- |
-| `POST /demo/reset` `{ "wallet": "<지갑>" }` | 내일 순서표 v1 · 가상 투자자 6명 · 시연자 지갑 1,000개 · 지난달 정산 확정 상태로 초기화 (약 7초) |
-| `POST /demo/events/EV-DELAY-01` | VSL-04 접안 2시간 지연 → 16시 기준 재계산 |
+| `POST /demo/reset` `{ "wallet": "<지갑>" }` (운영사) | 내일 순서표 v1 · 가상 투자자 6명 · 시연자 지갑 1,000개 · 지난달 정산 확정 상태로 초기화 (약 7초) |
+| `POST /demo/events/EV-DELAY-01` (터미널) | VSL-04 접안 2시간 지연 → 16시 기준 재계산 |
 
 ## 환경 변수
 
@@ -86,6 +86,8 @@ const hex = [...new Uint8Array(await crypto.subtle.digest("SHA-256", buf))]
 | `COLDSHIFT_SOLVER_TIME_LIMIT_S` | `5` | CP-SAT 제한 시간 |
 | `COLDSHIFT_SCHEDULER` | `0` | 1 이면 매일 16:00 일일 작업 |
 | `COLDSHIFT_DEMO_RESET_ON_START` | `1` | 기동 시 시연 초기화 |
+| `COLDSHIFT_MOCK_AUTH` | `1` | 0 이면 머리글을 무시하고 전부 public (실인증 전 공개 배포 시) |
+| `COLDSHIFT_DEMO_ENDPOINTS` | `1` | 0 이면 `/demo/*` 숨김 |
 | `COLDSHIFT_RECORDS_DIR` | `be/data/records` | 정산 원본 파일 위치 |
 
 ## 저장소

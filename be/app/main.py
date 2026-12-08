@@ -80,3 +80,5 @@ app.add_middleware(
 
 for r in (system.router, terminal.router, finance.router, investor.router, admin.router):
     app.include_router(r)
+if config.DEMO_ENDPOINTS:  # 공개 배포에서는 COLDSHIFT_DEMO_ENDPOINTS=0 으로 숨긴다
+    app.include_router(system.demo_router)
