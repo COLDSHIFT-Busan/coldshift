@@ -1,0 +1,191 @@
+"""
+API 통합 테스트 — 본선 시연 흐름과 권한 · 안전 · 불변 기록 원칙을 HTTP 로 확인한다.
+
+    S-01 예측 → S-02 승인 · 수정 · 반려 → FE-04 재계산 → S-05 정산 → S-07 해시 대조 → S-06 청약 · 배분 → S-08 관리
+"""
+
+from __future__ import annotations
+
+import hashlib
+
+import pytest
+from fastapi.testclient import TestClient
+
+from app import config
+from app.main import app
+from app.services import demo
+
+WALLET = "PresenterWallet1111111111111111111111111111"
+DAY = config.DEMO_DAY.isoformat()
+MONTH = config.DEMO_SETTLED_MONTH
+
+TERMINAL = {"X-Role": "terminal"}
+OPERATOR = {"X-Role": "operator"}
+PUBLIC = {"X-Role": "public"}
+
+
+def investor(wallet: str = WALLET) -> dict[str, str]:
+    return {"X-Role": "investor", "X-Wallet": wallet}
+
+
+@pytest.fixture
+def client() -> TestClient:
+    demo.reset(WALLET)
+    return TestClient(app)
+
+
+def _latest_schedule_id(client: TestClient) -> str:
+    return client.get("/schedules", params={"date": DAY}, headers=TERMINAL).json()[-1]["schedule_id"]
+
+
+# ── 권한 ─────────────────────────────────────────────────────────────
+
+
+def test_역할별_탭(client):
+    assert client.get("/me", headers=PUBLIC).json()["tabs"] == ["verify"]
+    assert "admin" in client.get("/me", headers=OPERATOR).json()["tabs"]
+
+
+def test_투자자는_터미널_화면에_접근할_수_없다(client):
+    assert client.get(f"/forecasts/{DAY}", headers=investor()).status_code == 403
+    assert client.get(f"/forecasts/{DAY}", headers=TERMINAL).status_code == 200
+
+
+def test_관리자_API는_운영사만(client):
+    assert client.get("/admin/audit", headers=TERMINAL).status_code == 403
+    assert client.get("/admin/audit", headers=OPERATOR).status_code == 200
+
+
+# ── S-01 · S-02 ──────────────────────────────────────────────────────
+
+
+def test_내일_예측과_선박_위치(client):
+    f = client.get(f"/forecasts/{DAY}", headers=TERMINAL).json()
+    assert f["forecast"]["peak_risk"] is True and len(f["forecast"]["load_curve"]) == 96
+    pos = client.get("/vessels/positions", params={"date": DAY}, headers=TERMINAL).json()
+    assert len(pos["vessels"]) == 6 and pos["vessels"][0]["route"][-1]["lat"] == pytest.approx(pos["port"]["lat"], abs=1e-3)
+
+
+def test_순서표_조회와_승인(client):
+    sid = _latest_schedule_id(client)
+    view = client.get(f"/schedules/{sid}", headers=TERMINAL).json()
+    assert view["status"] == "recommended" and len(view["items"]) == 1000 and len(view["baseline_curve"]) == 96
+
+    r = client.post(f"/schedules/{sid}/decision", json={"action": "approve"}, headers=TERMINAL)
+    assert r.status_code == 200 and r.json()["status"] == "approved"
+    # 이미 처리된 순서표는 다시 결정할 수 없다
+    assert client.post(f"/schedules/{sid}/decision", json={"action": "approve"}, headers=TERMINAL).status_code == 409
+
+
+def test_반려는_사유가_필요하다(client):
+    sid = _latest_schedule_id(client)
+    assert client.post(f"/schedules/{sid}/decision", json={"action": "reject"}, headers=TERMINAL).status_code == 422
+    r = client.post(f"/schedules/{sid}/decision", json={"action": "reject", "comment": "크레인 점검"}, headers=TERMINAL)
+    assert r.json()["status"] == "rejected"
+
+
+def test_안전_제약을_넘는_수정은_거부되고_허용_범위_수정은_새_버전(client):
+    sid = _latest_schedule_id(client)
+    view = client.get(f"/schedules/{sid}", headers=TERMINAL).json()
+
+    sensitive = next(i for i in view["items"] if i["sensitive"])
+    bad = {"action": "modify", "changes": [{"reefer_id": sensitive["reefer_id"],
+                                            "plug_slot": sensitive["arrival_slot"] + 4, "precool": False}]}
+    r = client.post(f"/schedules/{sid}/decision", json=bad, headers=TERMINAL)
+    assert r.status_code == 422 and "허용되지 않는 조정" in r.json()["detail"]
+
+    delayed = next(i for i in view["items"] if i["delay_minutes"] > 0 and not i["precool"])
+    ok = {"action": "modify", "changes": [{"reefer_id": delayed["reefer_id"],
+                                           "plug_slot": delayed["arrival_slot"], "precool": False}]}
+    r = client.post(f"/schedules/{sid}/decision", json=ok, headers=TERMINAL)
+    assert r.status_code == 200 and r.json()["version"] == 2 and r.json()["status"] == "approved"
+    v2 = client.get(f"/schedules/{r.json()['schedule_id']}", headers=TERMINAL).json()
+    assert delayed["reefer_id"] in v2["changed_ids"]
+
+
+# ── FE-04 재계산 ─────────────────────────────────────────────────────
+
+
+def test_시연_지연_이벤트는_새_추천_버전을_만들고_알림을_남긴다(client):
+    before = _latest_schedule_id(client)
+    r = client.post("/demo/events/EV-DELAY-01", headers=TERMINAL).json()
+    assert r["supersedes"] == before and r["changed_count"] > 0
+    view = client.get(f"/schedules/{r['schedule_id']}", headers=TERMINAL).json()
+    assert view["status"] == "recommended" and view["trigger"] == "recalc"
+    assert any(i["changed"] for i in view["items"])
+    assert client.get(f"/schedules/{before}", headers=TERMINAL).json()["status"] == "superseded"
+    kinds = [e["kind"] for e in client.get("/events/recent").json()]
+    assert "schedule_recalc" in kinds
+
+
+# ── S-05 · S-07 ──────────────────────────────────────────────────────
+
+
+def test_정산_분해와_배분_순서(client):
+    s = client.get(f"/settlements/{MONTH}", headers=investor()).json()
+    sv, al = s["saving"], s["allocation"]
+    assert sv["total_won"] == sv["peak_energy_won"] + sv["shifted_energy_cost_won"] + sv["demand_won"] + sv["dr_won"]
+    assert al["gross_won"] == al["opex_won"] + al["operator_won"] + al["investor_won"]
+    assert s["status"] == "confirmed"
+
+
+def test_원본_파일_해시가_기록과_같다(client):
+    rec = client.get(f"/records/{MONTH}", headers=PUBLIC).json()
+    raw = client.get(rec["original_url"]).content
+    assert hashlib.sha256(raw).hexdigest() == rec["original_hash"]
+
+
+def test_확정된_정산은_다시_확정할_수_없다(client):
+    assert client.post(f"/admin/settlements/{MONTH}/confirm", headers=OPERATOR).status_code == 409
+
+
+def test_tx_서명은_한_번만_붙는다(client):
+    sig = "5" * 88
+    assert client.post(f"/admin/settlements/{MONTH}/tx", json={"signature": sig}, headers=OPERATOR).status_code == 200
+    rec = client.get(f"/records/{MONTH}", headers=PUBLIC).json()
+    assert rec["tx_signature"] == sig and "devnet" in rec["explorer_url"]
+    assert client.post(f"/admin/settlements/{MONTH}/tx", json={"signature": sig}, headers=OPERATOR).status_code == 409
+
+
+# ── S-06 ─────────────────────────────────────────────────────────────
+
+
+def test_본인_확인_전에는_청약이_거절된다(client):
+    w = "NewWallet22222222222222222222222222222222222"
+    body = {"product_id": "CS-T-DEMO-01", "quantity": 10}
+    r = client.post("/subscriptions", json=body, headers=investor(w)).json()
+    assert r["status"] == "rejected" and "본인 확인" in r["reason"]
+
+    assert client.post("/kyc/mock", headers=investor(w)).json()["kyc_verified"] is True
+    assert client.post("/subscriptions", json=body, headers=investor(w)).json()["status"] == "allocated"
+
+
+def test_연간_한도_1억원을_넘는_청약은_거절(client):
+    # 시연자 지갑은 이미 1,000개(1,000만 원) 보유 → 9,001개(9,001만 원) 추가는 한도 초과
+    r = client.post("/subscriptions", json={"product_id": "CS-T-DEMO-01", "quantity": 9001}, headers=investor()).json()
+    assert r["status"] == "rejected" and "1억 원" in r["reason"]
+
+
+def test_동결된_계정은_청약할_수_없다(client):
+    client.post(f"/admin/accounts/{WALLET}/freeze", json={"frozen": True}, headers=OPERATOR)
+    r = client.post("/subscriptions", json={"product_id": "CS-T-DEMO-01", "quantity": 1}, headers=investor()).json()
+    assert r["status"] == "rejected" and "동결" in r["reason"]
+
+
+def test_시연자_지갑에_지난달_배분이_보인다(client):
+    dist = client.get("/distributions", headers=investor()).json()
+    assert len(dist) == 1 and dist[0]["month"] == MONTH and dist[0]["tokens_held"] == 1000
+    pf = client.get("/portfolio", headers=investor()).json()
+    assert pf["tokens"] == 1000 and pf["cumulative_distribution_won"] == dist[0]["amount_won"]
+    prod = client.get("/products", headers=investor()).json()[0]
+    assert prod["tokens_available"] == config.TOKEN_SUPPLY - 6 * 9000 - 1000
+
+
+# ── 감사 기록 ─────────────────────────────────────────────────────────
+
+
+def test_결정과_청약이_감사_기록에_남는다(client):
+    sid = _latest_schedule_id(client)
+    client.post(f"/schedules/{sid}/decision", json={"action": "approve"}, headers=TERMINAL)
+    actions = [a["action"] for a in client.get("/admin/audit", headers=OPERATOR).json()]
+    assert "schedule.approve" in actions and "subscription.allocated" in actions and "settlement.confirm" in actions

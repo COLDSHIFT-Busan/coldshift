@@ -23,6 +23,9 @@ test-ledger/
 *-keypair.json
 id.json
 
+# ── 실행 중 생성되는 정산 원본 파일 ──
+be/data/records/
+
 # ── 환경 변수 · 비밀값 ──
 .env
 .env.*

@@ -9,3 +9,5 @@ uvicorn[standard]>=0.30
 pydantic>=2.7
 pytest>=8
 httpx>=0.27          # FastAPI TestClient 가 사용
+sse-starlette>=2.1   # 실시간 알림 (FE-04 재계산 배너)
+apscheduler>=3.10,<4 # 매일 16:00 일일 작업 (BE-03)

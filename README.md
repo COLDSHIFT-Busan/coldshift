@@ -33,8 +33,10 @@ pip install -r requirements.txt      # ai 패키지도 함께 설치된다
 
 python -m pytest ../ai/tests tests   # 테스트
 python -m scripts.generate_seed      # 가상 터미널 시나리오 → be/data/seed/
-uvicorn app.main:app --reload        # http://localhost:8000/docs
+uvicorn app.main:app --reload        # http://localhost:8000/docs  (기동 시 시연 상태로 초기화, 약 7초)
 ```
+
+API 목록 · 모의 인증 · 시연 제어는 [docs/api.md](docs/api.md).
 
 ## 공통 규약
 

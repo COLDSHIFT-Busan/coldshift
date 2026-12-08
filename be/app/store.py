@@ -1,0 +1,95 @@
+"""
+메모리 저장소.
+
+Supabase 접속 정보가 없을 때 쓰는 시연판 저장소다. 메서드 이름 · 필드는 Supabase 테이블
+(supabase/migrations/0001_init.sql)과 같게 두어, 나중에 같은 인터페이스의 DB 구현으로 바꾼다.
+
+불변 기록 원칙
+    schedules · settlements · audit_log 는 기존 항목을 고치지 않고 새 버전을 덧붙인다.
+    예외는 ‘상태’ 전이(추천 → 승인 등)뿐이며, 그 전이도 audit_log 에 남긴다.
+"""
+
+from __future__ import annotations
+
+import threading
+from dataclasses import dataclass, field
+from datetime import date
+from typing import Any
+
+from .models import (
+    AuditEntry,
+    Distribution,
+    ForecastRecord,
+    Investor,
+    ScheduleRecord,
+    SettlementRecord,
+    SubscriptionResult,
+)
+
+
+@dataclass
+class Store:
+    forecasts: dict[date, ForecastRecord] = field(default_factory=dict)
+    schedules: dict[str, ScheduleRecord] = field(default_factory=dict)
+    audit: list[AuditEntry] = field(default_factory=list)
+    settlements: dict[str, list[SettlementRecord]] = field(default_factory=dict)
+    investors: dict[str, Investor] = field(default_factory=dict)
+    subscriptions: list[SubscriptionResult] = field(default_factory=list)
+    distributions: list[Distribution] = field(default_factory=list)
+    # 운영사가 바꾸는 값 (AD-02 · AD-03) — None 이면 config 기본값
+    settings: dict[str, Any] = field(default_factory=dict)
+    # 여러 요청이 동시에 순서표 · 청약을 바꾸지 않게 잠근다
+    lock: threading.RLock = field(default_factory=threading.RLock)
+
+    # ── 순서표 ──
+
+    def schedules_of(self, day: date) -> list[ScheduleRecord]:
+        return sorted((s for s in self.schedules.values() if s.date == day), key=lambda s: s.version)
+
+    def latest_schedule(self, day: date) -> ScheduleRecord | None:
+        items = self.schedules_of(day)
+        return items[-1] if items else None
+
+    def add_schedule(self, rec: ScheduleRecord) -> None:
+        if rec.schedule_id in self.schedules:
+            raise ValueError(f"이미 있는 순서표: {rec.schedule_id}")
+        self.schedules[rec.schedule_id] = rec
+
+    # ── 정산 ──
+
+    def add_settlement(self, rec: SettlementRecord) -> None:
+        versions = self.settlements.setdefault(rec.month, [])
+        if versions and rec.version <= versions[-1].version:
+            raise ValueError("정산은 새 버전으로만 추가할 수 있습니다")
+        versions.append(rec)
+
+    def latest_settlement(self, month: str) -> SettlementRecord | None:
+        versions = self.settlements.get(month)
+        return versions[-1] if versions else None
+
+    def confirmed_settlements(self) -> list[SettlementRecord]:
+        out = []
+        for versions in self.settlements.values():
+            confirmed = [v for v in versions if v.status == "confirmed"]
+            if confirmed:
+                out.append(confirmed[-1])
+        return sorted(out, key=lambda s: s.month)
+
+    # ── 감사 기록 ──
+
+    def log(self, entry: AuditEntry) -> None:
+        self.audit.append(entry)
+
+
+# 프로세스 하나에 저장소 하나. 테스트는 reset_store() 로 새로 만든다.
+_store = Store()
+
+
+def get_store() -> Store:
+    return _store
+
+
+def reset_store() -> Store:
+    global _store
+    _store = Store()
+    return _store

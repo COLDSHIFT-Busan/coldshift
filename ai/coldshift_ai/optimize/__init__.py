@@ -22,11 +22,11 @@ from ..contracts import (
 from ..cost import day_cost_won, peak_energy_kwh, peak_slots
 from ..simulate import round_curve
 from ..timeslots import SLOT_MINUTES
-from .choices import baseline_curve_of, build_problem, curve_of
+from .choices import Problem, Solution, baseline_curve_of, build_problem, curve_of
 from .reasons import build_reasons
 from .rule import solve_rule
 
-__all__ = ["optimize"]
+__all__ = ["ModificationError", "apply_modifications", "assemble_output", "optimize"]
 
 
 def optimize(inp: OptimizeInput, use_milp: bool = True) -> OptimizeOutput:
@@ -57,6 +57,64 @@ def optimize(inp: OptimizeInput, use_milp: bool = True) -> OptimizeOutput:
         else:
             status = f"RULE ({status_name})"
 
+    return assemble_output(inp, problem, sol, method, status)
+
+
+class ModificationError(ValueError):
+    """담당자 수정안이 안전 원칙을 어길 때. message 를 그대로 화면에 보여 준다."""
+
+
+def apply_modifications(
+    inp: OptimizeInput, current: OptimizeOutput, changes: dict[str, tuple[int, bool]]
+) -> OptimizeOutput:
+    """
+    담당자 수정(OP-05 ‘수정’) 반영.
+
+    Args:
+        current: 지금 순서표
+        changes: {reefer_id: (꽂는 슬롯, 사전 냉각)}
+
+    수정안도 optimize 와 같은 선택지 목록 안에서만 허용한다 — 대기 상한 · 민감 화물 · 온도 제약을
+    넘는 수정은 ModificationError 로 거부된다. 반영 뒤 예상 곡선 · 사유 · 요약을 다시 계산한다.
+    """
+    problem = build_problem(inp)
+    picked = {p.reefer_id: (p.plug_slot, p.precool) for p in current.schedule}
+    picked.update(changes)
+
+    picks: list[int] = []
+    for rc in problem.reefers:
+        want = picked.get(rc.reefer.reefer_id, (rc.options[0].plug_slot, False))
+        idx = next(
+            (i for i, o in enumerate(rc.options) if (o.plug_slot, o.precool) == want),
+            None,
+        )
+        if idx is None:
+            if rc.reefer.reefer_id in changes:
+                r = rc.reefer
+                limit = rc.max_wait * SLOT_MINUTES
+                raise ModificationError(
+                    f"{r.reefer_id}: 허용되지 않는 조정입니다 "
+                    f"(도착 슬롯 {rc.arrival}, 대기 상한 {limit}분, 민감 화물 {'예' if r.sensitive else '아니오'})"
+                )
+            idx = 0  # 기존 해가 선택지 밖이면(계수 변경 등) 가장 이른 꽂기로 둔다
+        picks.append(idx)
+
+    by_truck: dict[str, list[int]] = {}
+    for c in current.charge:
+        by_truck.setdefault(c.truck_id, []).append(c.slot)
+    truck_slots = [
+        sorted(s for s in by_truck.get(tc.truck.truck_id, []) if s not in tc.fixed_slots) for tc in problem.trucks
+    ]
+
+    sol = Solution(reefer_pick=picks, truck_slots=truck_slots)
+    return assemble_output(inp, problem, sol, current.method, "MODIFIED")
+
+
+def assemble_output(
+    inp: OptimizeInput, problem: Problem, sol: Solution, method: SolveMethod, status: str
+) -> OptimizeOutput:
+    """선택 결과 → OptimizeOutput (순서표 · 충전 칸 · 예상 곡선 · 사유 · 요약)."""
+    tariff, cap = inp.tariff, inp.monthly_peak_kw
     expected = curve_of(problem, sol)
     baseline = baseline_curve_of(problem)
     peak = peak_slots(tariff)
