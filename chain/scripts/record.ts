@@ -22,7 +22,7 @@ import {
   ensureSol,
   explorerTx,
   loadOrCreateKey,
-  memoFromLogs,
+  readMemoTx,
   readDeployment,
   sha256Hex,
   writeDeployment,
@@ -81,10 +81,11 @@ async function main() {
     // ── 4) finalized 대기 ──
     const slot = await waitFinalized(sig);
 
-    // ── 5) 체인에서 다시 읽어 대조 ──
-    const onchain = await connection.getTransaction(sig, { commitment: "finalized", maxSupportedTransactionVersion: 0 });
-    const got = memoFromLogs(onchain?.meta?.logMessages);
-    if (got !== memo) throw new Error(`체인 Memo 불일치 — 보낸 값과 읽은 값이 다릅니다: ${got}`);
+    // ── 5) 체인에서 다시 읽어 대조 — Memo 명령 본문 · 운영자 서명 · 실패 여부 ──
+    const onchain = await readMemoTx(sig);
+    if (!onchain || onchain.failed) throw new Error("체인에서 성공한 finalized 트랜잭션을 찾지 못했습니다");
+    if (!onchain.memos.includes(memo)) throw new Error(`체인 Memo 불일치 — 보낸 값과 읽은 값이 다릅니다: ${onchain.memos}`);
+    if (!onchain.signers.includes(operator.publicKey.toBase58())) throw new Error("운영자 서명이 없는 트랜잭션입니다");
 
     entry = {
       month: rec.month,

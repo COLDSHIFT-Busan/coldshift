@@ -1,0 +1,21 @@
+{
+  "cluster": "devnet",
+  "operator": "68zjoWSWuaiGe5Vie6gXM7Zcn6gVdXVGfwJSew1A1aTL",
+  "memos": [
+    {
+      "month": "2026-11",
+      "version": 1,
+      "original_hash": "1ddbd96903fdd57668cbd7b751fae05407d5dd2d72e762b315aaee91ad599651",
+      "merkle_root": "50c01d1500c51a43d105e95eca3a92f62b9239bd0c358a592dd5d6164c1ea72a",
+      "memo": "coldshift:settlement:2026-11:v1:1ddbd96903fdd57668cbd7b751fae05407d5dd2d72e762b315aaee91ad599651:50c01d1500c51a43d105e95eca3a92f62b9239bd0c358a592dd5d6164c1ea72a",
+      "signature": "2HxFjw39fJUqcuTdBB4zDGW8W7TBUocV4GdtwL4cpjy5QX7AyJpTkDWLx3vDCZET9KLFxDhsZZdaxqKfog6ng8UX",
+      "slot": 530922209,
+      "finalized_at": "2026-12-08T19:06:21.862Z"
+    }
+  ],
+  "mint": "4pdYv9vNkykXdV6GH3ayEynFDvbLZ9Kv1GzYQqRLP4US",
+  "treasury": "GkXKumqNjueaXfMchWnJsd1cpKJpeZx5kpGbpifoj6Xj",
+  "decimals": 0,
+  "supply": 100000,
+  "mint_signature": "5uL44xuYz9GtKajLcnF9aQhSDwi9kQbbDgC1NaaPxbduzAVdGxaJqU4E8pQWHvdxZUZhWU3xFdWmfveT16fxV16M"
+}

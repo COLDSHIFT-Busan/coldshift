@@ -318,3 +318,45 @@ def test_시연_초기화는_배포_기록의_서명을_지문이_같을_때만_
     path.write_text(json.dumps(data), encoding="utf-8")
     demo.reset()
     assert client.get(f"/records/{MONTH}").json()["tx_signature"] is None
+
+
+def _b58encode(b: bytes) -> str:
+    from app.services.chain import _B58
+    n = int.from_bytes(b, "big")
+    out = ""
+    while n:
+        n, r = divmod(n, 58)
+        out = _B58[r] + out
+    return "1" * (len(b) - len(b.lstrip(b"\x00"))) + out
+
+
+def _fake_tx(signer: str, memo: str, program: str = "MemoSq4gqABAXKb96qnH8TysNcWxMyWCqXgDLGmfcHr") -> dict:
+    """getTransaction(encoding=json) 모양의 가짜 응답 — 서명자 1명 + 명령 1개"""
+    return {"slot": 7, "meta": {"err": None, "logMessages": []},
+            "transaction": {"message": {"header": {"numRequiredSignatures": 1},
+                                        "accountKeys": [signer, program],
+                                        "instructions": [{"programIdIndex": 1, "accounts": [0],
+                                                          "data": _b58encode(memo.encode())}]}}}
+
+
+def test_체인_대조는_운영자_서명과_Memo_명령을_본다(monkeypatch):
+    from fastapi import HTTPException
+
+    from app.services import chain
+
+    memo = "coldshift:settlement:2026-11:v1:" + "a" * 64 + ":" + "b" * 64
+    monkeypatch.setattr(chain.config, "OPERATOR_PUBKEY", "OPERATOR1")
+
+    monkeypatch.setattr(chain, "_rpc", lambda m, p: {"result": _fake_tx("OPERATOR1", memo)})
+    assert chain.verify_memo_tx("sig", memo) == 7
+
+    # 같은 본문이라도 다른 사람이 보낸 것은 거절
+    monkeypatch.setattr(chain, "_rpc", lambda m, p: {"result": _fake_tx("ATTACKER", memo)})
+    with pytest.raises(HTTPException) as e:
+        chain.verify_memo_tx("sig", memo)
+    assert "운영자" in e.value.detail
+
+    # Memo 프로그램이 아닌 명령의 데이터는 본문으로 인정하지 않음
+    monkeypatch.setattr(chain, "_rpc", lambda m, p: {"result": _fake_tx("OPERATOR1", memo, program="Fake111")})
+    with pytest.raises(HTTPException):
+        chain.verify_memo_tx("sig", memo)

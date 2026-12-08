@@ -40,6 +40,9 @@ SOLANA_RPC = os.getenv("SOLANA_RPC", "https://api.devnet.solana.com")
 # 1 이면 tx 서명 등록(POST /admin/settlements/{월}/tx) 때 체인에서 Memo 를 읽어 지문 · 루트 · finalized 를 확인한다.
 # 오프라인 테스트에서만 0 으로 끈다
 VERIFY_TX = os.getenv("COLDSHIFT_VERIFY_TX", "1") == "1"
+# tx 서명 대조 때 「이 주소가 서명했는가」를 볼 운영자 공개키.
+# 비워 두면 배포 기록(CHAIN_FILE)의 operator 값을 쓴다. 공개키라 비밀이 아니다
+OPERATOR_PUBKEY = os.getenv("COLDSHIFT_OPERATOR", "")
 # chain 스크립트가 남긴 공개 배포 기록(mint 주소 · Memo tx 서명). 시연 초기화 뒤 다시 붙인다
 CHAIN_FILE = os.getenv(
     "COLDSHIFT_CHAIN_FILE",

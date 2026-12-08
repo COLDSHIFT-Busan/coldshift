@@ -14,6 +14,7 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
+import { MEMO_PROGRAM_ID } from "@solana/spl-memo";
 import { Connection, Keypair, LAMPORTS_PER_SOL, PublicKey, clusterApiUrl } from "@solana/web3.js";
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
@@ -151,15 +152,47 @@ export function parseMemo(memo: string): { month: string; version: number; origi
 }
 
 /**
- * 트랜잭션 로그에서 Memo 본문을 꺼낸다.
- * Memo 프로그램은 `Program log: Memo (len N): "본문"` 형태로 로그를 남긴다.
+ * Memo 프로그램 주소 — 이 주소로 보낸 명령만 Memo 로 인정한다.
+ *   spl-memo 라이브러리 기본값 + 널리 쓰이는 Memo v2 · v1 주소
  */
-export function memoFromLogs(logs: string[] | null | undefined): string | null {
-  for (const line of logs ?? []) {
-    const m = line.match(/^Program log: Memo \(len \d+\): "(.*)"$/);
-    if (m) return m[1];
-  }
-  return null;
+export const MEMO_PROGRAMS = new Set([
+  MEMO_PROGRAM_ID.toBase58(),
+  "MemoSq4gqABAXKb96qnH8TysNcWxMyWCqXgDLGmfcHr",
+  "Memo1UhkJRfHyvLMcVucJwxXeuD728EqVDDwQDxFMNo",
+]);
+
+/** 체인에서 읽은 Memo 트랜잭션 — 대조에 쓰는 값만 */
+export interface MemoTx {
+  slot: number;
+  failed: boolean;
+  /** 트랜잭션에 서명한 주소 (서명 필수 계정) */
+  signers: string[];
+  /** 최상위 명령 중 Memo 프로그램으로 보낸 본문 */
+  memos: string[];
+}
+
+/**
+ * finalized 트랜잭션을 읽어 서명자 · Memo 본문을 꺼낸다. 없으면 null.
+ *
+ * 로그 문자열이 아니라 명령(instruction) 자체를 본다 — 프로그램 주소가 Memo 인 명령의 데이터만 본문으로 인정한다.
+ * 로그는 다른 프로그램이 같은 모양의 문장을 찍어 흉내 낼 수 있기 때문이다.
+ * 같은 본문을 누구나 보낼 수 있으므로, 「누가 보냈는가」(서명자)는 호출하는 쪽이 운영자 주소와 맞춰 본다.
+ */
+export async function readMemoTx(signature: string): Promise<MemoTx | null> {
+  const tx = await connection.getTransaction(signature, { commitment: "finalized", maxSupportedTransactionVersion: 0 });
+  if (!tx) return null;
+  const msg = tx.transaction.message;
+  const keys = msg.staticAccountKeys.map((k) => k.toBase58());
+  const signers = keys.slice(0, msg.header.numRequiredSignatures);
+  const memos = msg.compiledInstructions
+    .filter((ix) => MEMO_PROGRAMS.has(keys[ix.programIdIndex] ?? ""))
+    .map((ix) => Buffer.from(ix.data).toString("utf-8"));
+  return { slot: tx.slot, failed: !!tx.meta?.err, signers, memos };
+}
+
+/** 공개 배포 기록만 읽는다(운영자 키 불필요) — 누구나 대조할 때 운영자 주소 · mint 를 여기서 얻는다 */
+export function readPublicDeployment(): Deployment | null {
+  return existsSync(DEPLOY_PATH) ? (JSON.parse(readFileSync(DEPLOY_PATH, "utf-8")) as Deployment) : null;
 }
 
 export const explorerTx = (sig: string) => `https://explorer.solana.com/tx/${sig}?cluster=${CLUSTER}`;
