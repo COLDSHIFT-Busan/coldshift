@@ -90,7 +90,13 @@ class ScheduleRecord(_Model):
 
 
 class AuditEntry(_Model):
-    """audit_log — 누가 · 언제 · 무엇을 · 이전 값 · 새 값. 추가만 한다."""
+    """
+    audit_log — 누가 · 언제 · 무엇을 · 이전 값 · 새 값. 추가만 한다.
+
+    해시 사슬: 줄마다 직전 줄의 해시(prev_hash)를 품고, 자기 내용 + prev_hash 로 hash 를 만든다.
+    가운데 한 줄을 고치거나 지우거나 끼워 넣으면 그 뒤 사슬이 모두 어긋나 GET /admin/audit/verify 로 드러난다.
+    prev_hash · hash 는 Store.log 가 채운다 — 호출하는 쪽은 비워 둔다.
+    """
 
     at: datetime
     actor: str
@@ -98,6 +104,8 @@ class AuditEntry(_Model):
     target: str
     before: Any = None
     after: Any = None
+    prev_hash: str | None = Field(default=None, description="직전 감사 기록의 hash — 첫 줄은 없음")
+    hash: str | None = Field(default=None, description="이 줄(hash 제외 전체)의 정규화 JSON SHA-256")
 
 
 # ──────────────────────────────────────────────────────────────────────
@@ -146,6 +154,8 @@ class SettlementRecord(_Model):
     baseline_formula: str
     baseline_params: dict[str, float | str]
     baseline_input_hashes: list[str] = Field(description="일별 기준선 입력 해시")
+    baseline_merkle_root: str = Field(description="일별 기준선 입력 해시의 머클 루트 — 체인 Memo 에 함께 기록")
+    prev_hash: str | None = Field(default=None, description="바로 앞에 만든 정산 원본의 해시 — 정산끼리 사슬로 잇는다")
     original_hash: str = Field(description="정산 원본 정규화 JSON 의 SHA-256")
     original_path: str = Field(description="원본 파일 주소")
     tx_signature: str | None = Field(default=None, description="솔라나 Memo 트랜잭션 서명 — 체인 기록 전에는 없음")
@@ -160,8 +170,31 @@ class RecordView(_Model):
     version: int
     original_hash: str
     original_url: str
+    baseline_merkle_root: str
+    prev_hash: str | None
     tx_signature: str | None
     explorer_url: str | None
+
+
+class MerkleProofView(_Model):
+    """GET /records/{month}/proof — 하루치 기준선 입력이 그 달 정산에 포함됐다는 증명."""
+
+    month: str
+    version: int
+    date: str
+    leaf: str = Field(description="그날 기준선 입력 해시")
+    index: int
+    proof: list[dict[str, str]] = Field(description="아래층부터 형제 해시 · 붙는 쪽(left/right)")
+    root: str
+
+
+class AuditVerifyView(_Model):
+    """GET /admin/audit/verify — 감사 기록 해시 사슬 점검 결과."""
+
+    ok: bool
+    count: int
+    broken_at: int | None = Field(default=None, description="처음 어긋난 줄 번호(0부터) — 정상이면 없음")
+    head: str | None = Field(default=None, description="마지막 줄 해시")
 
 
 # ──────────────────────────────────────────────────────────────────────

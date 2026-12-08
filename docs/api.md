@@ -24,10 +24,12 @@ FastAPI 자동 문서: `http://localhost:8000/docs`. 모든 응답은 JSON, 금�
 | FE-04 | `POST /schedules/{id}/recalc` | 터미널 | OP-06 |
 | S-05 | `GET /settlements` · `GET /settlements/{month}` | 투자자 · 운영사 | SV-01~06 · OP-10 |
 | S-07 | `GET /records` · `GET /records/{month}` · `GET /records/{month}/original` | 누구나 | SV-07 |
+| S-07 | `GET /records/{month}/proof?date=` — 하루치 기준선 입력의 머클 포함 증명 | 누구나 | SV-07 |
 | S-06 | `POST /kyc/mock` · `GET /investors/me` | 투자자 | IV-01 |
 | S-06 | `GET /products` · `POST /subscriptions` | 투자자 | IV-02 · 03 |
 | S-06 | `GET /portfolio` · `GET /distributions` | 투자자 | IV-04~06 |
 | S-08 | `/admin/*` | 운영사 | AD-01~04 · TK-05 |
+| S-08 | `GET /admin/audit/verify` — 감사 기록 해시 사슬 점검 | 운영사 | AD-04 |
 
 ## 순서표 결정
 
@@ -69,6 +71,36 @@ const buf = await file.arrayBuffer();
 const hex = [...new Uint8Array(await crypto.subtle.digest("SHA-256", buf))]
   .map((b) => b.toString(16).padStart(2, "0")).join("");
 ```
+
+### 하루치 대조 — 머클 포함 증명
+
+정산 원본(`coldshift.settlement.v2`)의 `baseline.input_merkle_root` 는 일별 기준선 입력 해시 30개를 묶은 머클 루트다.
+체인 Memo 에는 원본 지문과 이 루트만 올라간다. 하루치가 그 달에 포함됐는지는 형제 해시 5개로 증명한다.
+
+- 부모 = SHA-256(왼쪽 32바이트 ‖ 오른쪽 32바이트) — 16진 문자열이 아니라 원래 바이트를 잇는다
+- 층의 노드 수가 홀수면 마지막 노드를 한 번 더 쓴다
+- `proof[i].side` 가 `left` 면 부모 = H(형제 ‖ 나), `right` 면 H(나 ‖ 형제)
+
+```json
+GET /records/2026-11/proof?date=2026-11-14
+{"month":"2026-11","version":1,"date":"2026-11-14","leaf":"…","index":13,
+ "proof":[{"hash":"…","side":"right"}, …5개],"root":"…"}
+```
+
+### 해시 사슬
+
+| 대상 | 필드 | 의미 |
+| --- | --- | --- |
+| 정산 원본 | `prev_hash` | 바로 앞에 만든 정산 원본의 지문 (같은 달 이전 버전 또는 이전 달). 첫 정산은 `null` |
+| 감사 기록 | `prev_hash` · `hash` | 직전 줄 해시 · (hash 를 뺀 이 줄 전체)의 해시. `GET /admin/audit/verify` 가 처음 어긋난 줄을 알려 준다 |
+
+추가 전용 트리거는 고치기 · 지우기를 막고, 해시 사슬은 그 트리거를 끄고 고친 경우까지 드러낸다.
+
+### 지문이 증명하는 것과 못 하는 것
+
+- 증명함: 확정 뒤 원본 파일 · 일별 기준선 입력이 한 바이트도 바뀌지 않았음
+- 증명 못 함: 계량값 자체가 참인지 — 오라클 문제. 시연판 계량은 시뮬레이션이다.
+  실서비스는 ① 계량기 장치 키 서명 ② 계량기 · 한전 청구서 · 터미널 EMS 중 2개 이상 출처 대조 ③ 불일치 시 정산 보류 로 보완한다.
 
 ## 시연 제어
 

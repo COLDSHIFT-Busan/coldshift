@@ -11,6 +11,7 @@
     POST /admin/accounts/{wallet}/freeze        계정 동결 · 해제 (TK-05)
     POST /admin/product/mint                    발행된 토큰 mint 주소 등록 (BE-08)
     GET  /admin/audit                           감사 기록
+    GET  /admin/audit/verify                    감사 기록 해시 사슬 점검
 
 확정 · 동결처럼 되돌리기 어려운 작업은 FE 에서 확인 단계를 한 번 더 둔다(FE-12).
 """
@@ -27,7 +28,7 @@ from coldshift_ai.contracts import Tariff
 
 from .. import config
 from ..deps import Actor, require
-from ..models import AuditEntry, Investor, Role, SettlementRecord
+from ..models import AuditEntry, AuditVerifyView, Investor, Role, SettlementRecord
 from ..services import investors as inv_svc
 from ..services import schedules as sch_svc
 from ..services import settlement as st_svc
@@ -139,6 +140,14 @@ def post_mint(body: MintRequest, actor: Actor = Depends(operator_only), store: S
     store.log(AuditEntry(at=sch_svc._now(), actor=actor.name, action="product.mint", target=inv_svc.PRODUCT_ID,
                          after={"mint": body.mint}))
     return {"product_id": inv_svc.PRODUCT_ID, "mint": body.mint}
+
+
+@router.get("/audit/verify", response_model=AuditVerifyView)
+def get_audit_verify(_: Actor = Depends(operator_only), store: Store = Depends(get_store)):
+    """감사 기록 해시 사슬 점검 — 한 줄이라도 고치거나 빼면 그 자리부터 어긋난다."""
+    ok, broken = store.verify_audit()
+    return AuditVerifyView(ok=ok, count=len(store.audit), broken_at=broken,
+                           head=store.audit[-1].hash if store.audit else None)
 
 
 @router.get("/audit", response_model=list[AuditEntry])

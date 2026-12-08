@@ -6,6 +6,7 @@
     GET /records                    누구나
     GET /records/{month}            누구나 — 해시 · tx 서명 · 원본 주소
     GET /records/{month}/original   누구나 — 원본 파일 (해시 대상 바이트 그대로)
+    GET /records/{month}/proof      누구나 — 하루치 기준선 입력의 머클 포함 증명 (?date=YYYY-MM-DD)
 """
 
 from __future__ import annotations
@@ -16,7 +17,9 @@ from fastapi import APIRouter, Depends, HTTPException, status
 from fastapi.responses import FileResponse
 
 from ..deps import Actor, get_actor, require
-from ..models import RecordView, Role, SettlementRecord
+from coldshift_ai.hashing import merkle_proof
+
+from ..models import MerkleProofView, RecordView, Role, SettlementRecord
 from ..store import Store, get_store
 
 router = APIRouter(tags=["settlement"])
@@ -31,6 +34,8 @@ def _record_view(rec: SettlementRecord) -> RecordView:
         version=rec.version,
         original_hash=rec.original_hash,
         original_url=f"/records/{rec.month}/original",
+        baseline_merkle_root=rec.baseline_merkle_root,
+        prev_hash=rec.prev_hash,
         tx_signature=rec.tx_signature,
         explorer_url=EXPLORER.format(sig=rec.tx_signature) if rec.tx_signature else None,
     )
@@ -73,3 +78,22 @@ def get_original(month: str, store: Store = Depends(get_store)):
         raise HTTPException(status.HTTP_404_NOT_FOUND, "원본 파일이 없습니다")
     return FileResponse(rec.original_path, media_type="application/json",
                         filename=f"coldshift_settlement_{month}_v{rec.version}.json")
+
+
+@router.get("/records/{month}/proof", response_model=MerkleProofView)
+def get_proof(month: str, date: str, store: Store = Depends(get_store)):
+    """
+    하루치 기준선 입력 해시가 그 달 머클 루트에 들어 있다는 증명.
+
+    검증하는 쪽은 잎에서 시작해 형제 해시를 차례로 이어 붙여(side 쪽에) 루트를 다시 계산하고,
+    정산 원본 · 체인 Memo 의 루트와 같은지 본다. 계산은 브라우저가 한다(S-07).
+    """
+    rec = next((r for r in store.confirmed_settlements() if r.month == month), None)
+    if rec is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, f"{month} 확정 기록이 없습니다")
+    dates = [d["date"] for d in rec.daily]
+    if date not in dates:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, f"{month} 정산에 {date} 기록이 없습니다")
+    i = dates.index(date)
+    return MerkleProofView(month=month, version=rec.version, date=date, leaf=rec.baseline_input_hashes[i], index=i,
+                           proof=merkle_proof(rec.baseline_input_hashes, i), root=rec.baseline_merkle_root)

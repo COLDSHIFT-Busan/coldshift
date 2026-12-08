@@ -76,3 +76,36 @@ class TestContracts:
                 input_hash="0" * 64,
                 unknown=1,
             )
+
+
+# ── 머클 트리 (정산 원본의 일별 기준선 입력 묶음) ──
+
+
+def _leaves(n: int) -> list[str]:
+    """테스트용 잎 — 날짜 문자열의 SHA-256"""
+    import hashlib
+
+    return [hashlib.sha256(f"day-{i}".encode()).hexdigest() for i in range(n)]
+
+
+@pytest.mark.parametrize("n", [1, 2, 3, 5, 30, 31])
+def test_머클_증명은_모든_잎에서_루트를_재현한다(n):
+    from coldshift_ai.hashing import merkle_proof, merkle_root, verify_merkle_proof
+
+    leaves = _leaves(n)
+    root = merkle_root(leaves)
+    for i, leaf in enumerate(leaves):
+        assert verify_merkle_proof(leaf, merkle_proof(leaves, i), root)
+
+
+def test_머클_잎이_하나라도_바뀌면_루트와_증명이_깨진다():
+    from coldshift_ai.hashing import merkle_proof, merkle_root, verify_merkle_proof
+
+    leaves = _leaves(30)
+    root = merkle_root(leaves)
+    tampered = list(leaves)
+    tampered[7] = _leaves(31)[30]
+    assert merkle_root(tampered) != root
+    assert not verify_merkle_proof(tampered[7], merkle_proof(leaves, 7), root)
+    # 30일이면 증명 길이는 5 (30 → 15 → 8 → 4 → 2 → 1)
+    assert len(merkle_proof(leaves, 0)) == 5

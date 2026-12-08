@@ -8,17 +8,19 @@
  *
  *   ① 파일 끌어다 놓기  내려받은 원본(또는 누군가 고친 파일)을 올리면 모든 기록과 대조
  *   ② 줄마다 「대조」    서버에서 원본 바이트를 받아 이 자리에서 해시 → 기록 지문과 비교
- *   ③ 체인 기록          tx 서명이 붙으면 Solana Explorer 에서 Memo 에 같은 지문이 있는지 확인
+ *   ③ 하루치 대조        그날 기준선 입력 해시가 그 달 머클 루트에 들어 있는지 형제 해시 5개로 다시 계산
+ *   ④ 체인 기록          tx 서명이 붙으면 Solana Explorer 에서 Memo 에 같은 지문 · 루트가 있는지 확인
  */
 
 import { useState } from "react";
 
 import { Shell } from "@/components/Shell";
 import { Badge, Card, PageHeader, Status } from "@/components/ui";
-import { API_URL, fetchBytes } from "@/lib/api";
+import { API_URL, api, fetchBytes } from "@/lib/api";
 import { monthLabel, shortHash } from "@/lib/format";
 import { useApi } from "@/lib/hooks";
-import type { RecordView } from "@/lib/types";
+import { useSession } from "@/lib/session";
+import type { MerkleProof, RecordView } from "@/lib/types";
 
 /** 이 알림이 오면 기록 목록을 다시 불러온다 */
 const REFRESH = ["demo_reset", "settlement_confirmed"];
@@ -27,6 +29,24 @@ const REFRESH = ["demo_reset", "settlement_confirmed"];
 async function sha256Hex(bytes: ArrayBuffer): Promise<string> {
   const digest = await crypto.subtle.digest("SHA-256", bytes);
   return Array.from(new Uint8Array(digest), (b) => b.toString(16).padStart(2, "0")).join("");
+}
+
+/** 16진 문자열 → 바이트 */
+function hexToBytes(hex: string): Uint8Array<ArrayBuffer> {
+  const out = new Uint8Array(hex.length / 2);
+  for (let i = 0; i < out.length; i++) out[i] = parseInt(hex.slice(i * 2, i * 2 + 2), 16);
+  return out;
+}
+
+/**
+ * 머클 부모 = SHA-256(왼쪽 32바이트 ‖ 오른쪽 32바이트).
+ * BE 규칙(ai/coldshift_ai/hashing.py _pair)과 같아야 같은 루트가 나온다.
+ */
+async function merklePair(leftHex: string, rightHex: string): Promise<string> {
+  const buf = new Uint8Array(64);
+  buf.set(hexToBytes(leftHex), 0);
+  buf.set(hexToBytes(rightHex), 32);
+  return sha256Hex(buf.buffer);
 }
 
 /** 대조 결과 — 줄 대조와 파일 대조에 같이 쓴다 */
@@ -177,12 +197,15 @@ export default function VerifyPage() {
         )}
       </Card>
 
-      {/* ③ 원리 설명 — 세 단계 */}
+      {/* ③ 하루치 대조 — 머클 포함 증명 */}
+      {records.length > 0 && <MerkleCard records={records} />}
+
+      {/* ④ 원리 설명 — 세 단계 */}
       <div className="grid gap-4 md:grid-cols-3">
         {[
           ["1", "원본을 받습니다", "정산 계산에 쓴 원본 파일을 누구나 내려받을 수 있습니다. 확정된 뒤에는 한 바이트도 바뀌지 않습니다."],
           ["2", "지문을 계산합니다", "SHA-256 은 한 글자만 달라져도 완전히 다른 값이 나옵니다. 계산은 서버가 아니라 이 브라우저가 합니다."],
-          ["3", "기록과 비교합니다", "확정할 때 남긴 지문과 같으면 원본 그대로입니다. 체인 기록이 붙으면 Memo 에 같은 지문이 있는지도 볼 수 있습니다."],
+          ["3", "기록과 비교합니다", "확정할 때 남긴 지문과 같으면 원본 그대로입니다. 단, 지문은 파일이 바뀌지 않았음을 보여 줄 뿐 계량값 자체가 참인지는 증명하지 못합니다."],
         ].map(([n, t, d]) => (
           <div key={n} className="rounded-[14px] border border-line bg-white p-5">
             <div className="num text-[12px] font-bold text-purple-ink">{n.padStart(2, "0")}</div>
@@ -214,5 +237,126 @@ function FileResult({ c }: { c: Check }) {
           : "어느 정산 기록과도 지문이 다릅니다 — 파일이 바뀌었거나 다른 파일입니다"}
       </p>
     </div>
+  );
+}
+
+/** 하루치 대조 — 그날 기준선 입력 해시에서 시작해 형제 해시를 이어 붙여 루트를 브라우저가 다시 계산한다. */
+function MerkleCard({ records }: { records: RecordView[] }) {
+  const { role, wallet } = useSession();
+  const [month, setMonth] = useState(records[records.length - 1].month);
+  const [day, setDay] = useState(1);
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState<string | null>(null);
+  const [res, setRes] = useState<{ p: MerkleProof; steps: string[]; ok: boolean } | null>(null);
+
+  // 그 달 날수 — 날짜 고르기 칸
+  const [y, m] = month.split("-").map(Number);
+  const days = new Date(y, m, 0).getDate();
+  const rec = records.find((r) => r.month === month);
+
+  const run = async () => {
+    setBusy(true);
+    setErr(null);
+    setRes(null);
+    try {
+      const date = `${month}-${String(day).padStart(2, "0")}`;
+      const p = await api<MerkleProof>(`/records/${month}/proof?date=${date}`, { role, wallet });
+      // 잎에서 출발해 한 층씩 올라간다 — 형제가 왼쪽이면 (형제 ‖ 나), 오른쪽이면 (나 ‖ 형제)
+      let node = p.leaf;
+      const steps: string[] = [];
+      for (const s of p.proof) {
+        node = s.side === "left" ? await merklePair(s.hash, node) : await merklePair(node, s.hash);
+        steps.push(node);
+      }
+      // 서버가 준 루트가 아니라, 기록 표의 루트(원본 · 체인 Memo 에 남는 값)와 비교한다
+      setRes({ p, steps, ok: node === rec?.baseline_merkle_root });
+    } catch (e) {
+      setErr(e instanceof Error ? e.message : "증명을 받지 못했습니다");
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <Card title="하루치 대조" sub="머클 포함 증명 · 30일 중 하루를 형제 해시 5개로 확인">
+      <div className="flex flex-wrap items-end gap-3">
+        <label className="grid gap-1 text-[12px] font-semibold text-faint">
+          월
+          <select
+            value={month}
+            onChange={(e) => {
+              setMonth(e.target.value);
+              setRes(null);
+            }}
+            className="h-10 rounded-[10px] border border-line bg-white px-3 text-[14px] font-semibold text-ink"
+          >
+            {records.map((r) => (
+              <option key={r.month} value={r.month}>
+                {monthLabel(r.month)}
+              </option>
+            ))}
+          </select>
+        </label>
+        <label className="grid gap-1 text-[12px] font-semibold text-faint">
+          날짜
+          <select
+            value={day}
+            onChange={(e) => {
+              setDay(Number(e.target.value));
+              setRes(null);
+            }}
+            className="num h-10 rounded-[10px] border border-line bg-white px-3 text-[14px] font-semibold text-ink"
+          >
+            {Array.from({ length: days }, (_, i) => (
+              <option key={i + 1} value={i + 1}>
+                {i + 1}일
+              </option>
+            ))}
+          </select>
+        </label>
+        <button
+          onClick={run}
+          disabled={busy}
+          className="h-10 rounded-[10px] bg-ink px-4 text-[13.5px] font-semibold text-white disabled:opacity-50"
+        >
+          {busy ? "계산 중…" : "루트 다시 계산"}
+        </button>
+        {rec && (
+          <span className="num ml-auto text-[12px] text-muted" title={rec.baseline_merkle_root}>
+            기록된 루트 {shortHash(rec.baseline_merkle_root, 8, 8)}
+          </span>
+        )}
+      </div>
+
+      {err && <p className="mt-3 text-[13px] text-red">{err}</p>}
+      {res && (
+        <div className="fade-up mt-4 grid gap-1.5 text-[12.5px]">
+          <div className="grid grid-cols-[88px_1fr] gap-3">
+            <span className="text-faint">{res.p.date} 잎</span>
+            <span className="num break-all text-ink-2">{shortHash(res.p.leaf, 16, 8)}</span>
+          </div>
+          {res.steps.map((h, i) => (
+            <div key={i} className="grid grid-cols-[88px_1fr] gap-3">
+              <span className="text-faint">
+                {i + 1}층 · 형제 {res.p.proof[i].side === "left" ? "왼쪽" : "오른쪽"}
+              </span>
+              <span className={`num break-all ${i === res.steps.length - 1 ? "font-bold text-ink" : "text-ink-2"}`}>
+                {shortHash(h, 16, 8)}
+              </span>
+            </div>
+          ))}
+          <div className="mt-2 flex items-center gap-2">
+            <Badge tone={res.ok ? "green" : "red"} dot>
+              {res.ok ? "일치" : "불일치"}
+            </Badge>
+            <span className="text-muted">
+              {res.ok
+                ? "다시 계산한 루트가 기록된 루트와 같습니다 — 이날 기준선 입력이 그 달 정산에 그대로 들어 있습니다"
+                : "루트가 다릅니다 — 이날 입력이나 증명이 바뀌었습니다"}
+            </span>
+          </div>
+        </div>
+      )}
+    </Card>
   );
 }

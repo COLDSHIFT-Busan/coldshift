@@ -16,6 +16,8 @@ from dataclasses import dataclass, field
 from datetime import date
 from typing import Any
 
+from coldshift_ai.hashing import sha256_hex
+
 from .models import (
     AuditEntry,
     Distribution,
@@ -67,6 +69,11 @@ class Store:
         versions = self.settlements.get(month)
         return versions[-1] if versions else None
 
+    def last_built_settlement(self) -> SettlementRecord | None:
+        """월과 상관없이 가장 마지막에 만든 정산 — 새 정산 원본의 prev_hash 대상(정산 사슬)."""
+        every = [r for versions in self.settlements.values() for r in versions]
+        return max(every, key=lambda r: r.created_at) if every else None
+
     def confirmed_settlements(self) -> list[SettlementRecord]:
         out = []
         for versions in self.settlements.values():
@@ -78,7 +85,33 @@ class Store:
     # ── 감사 기록 ──
 
     def log(self, entry: AuditEntry) -> None:
-        self.audit.append(entry)
+        """
+        감사 기록을 덧붙이면서 해시 사슬을 잇는다.
+
+        prev_hash = 직전 줄의 hash, hash = (hash 를 뺀 이 줄 전체)의 정규화 JSON SHA-256.
+        store.lock 은 재진입 잠금(RLock)이라 이미 잡은 채로 불러도 된다.
+        """
+        with self.lock:
+            entry.prev_hash = self.audit[-1].hash if self.audit else None
+            entry.hash = _audit_hash(entry)
+            self.audit.append(entry)
+
+    def verify_audit(self) -> tuple[bool, int | None]:
+        """
+        사슬 점검 — 줄마다 (1) 자기 해시를 다시 계산해 같은지, (2) 직전 줄 해시를 제대로 가리키는지.
+        반환: (정상 여부, 처음 어긋난 줄 번호)
+        """
+        prev: str | None = None
+        for i, e in enumerate(self.audit):
+            if e.prev_hash != prev or e.hash != _audit_hash(e):
+                return False, i
+            prev = e.hash
+        return True, None
+
+
+def _audit_hash(entry: AuditEntry) -> str:
+    """감사 기록 한 줄의 해시 — hash 필드만 빼고 나머지(prev_hash 포함) 전체를 정규화해 SHA-256."""
+    return sha256_hex(entry.model_dump(mode="json", exclude={"hash"}))
 
 
 # 프로세스 하나에 저장소 하나. 테스트는 reset_store() 로 새로 만든다.

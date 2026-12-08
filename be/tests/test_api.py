@@ -204,3 +204,61 @@ def test_결정과_청약이_감사_기록에_남는다(client):
     client.post(f"/schedules/{sid}/decision", json={"action": "approve"}, headers=TERMINAL)
     actions = [a["action"] for a in client.get("/admin/audit", headers=OPERATOR).json()]
     assert "schedule.approve" in actions and "subscription.allocated" in actions and "settlement.confirm" in actions
+
+
+# ── 해시 사슬 · 머클 증명 (강의 03 머클 트리 · 01 해시 사슬 반영) ──────────
+
+
+def test_정산_원본에_머클_루트와_직전_해시가_들어간다(client):
+    import json
+
+    from coldshift_ai.hashing import merkle_root
+
+    rec = client.get(f"/records/{MONTH}").json()
+    raw = client.get(rec["original_url"]).content
+    original = json.loads(raw)
+    assert original["schema"] == "coldshift.settlement.v2"
+    # 원본 안의 루트 == 기록 화면 루트 == 일별 입력 해시로 다시 계산한 루트
+    hashes = [d["input_hash"] for d in original["baseline"]["daily"]]
+    assert original["baseline"]["input_merkle_root"] == rec["baseline_merkle_root"] == merkle_root(hashes)
+
+    # 정정 버전은 직전 버전 원본 해시를 가리킨다
+    v1_hash = rec["original_hash"]
+    client.post(f"/admin/settlements/{MONTH}/build", headers=OPERATOR)
+    v2 = client.get(f"/settlements/{MONTH}", headers=OPERATOR).json()
+    assert v2["version"] == 2 and v2["prev_hash"] == v1_hash
+
+
+def test_하루치_머클_증명으로_루트를_재현한다(client):
+    from coldshift_ai.hashing import verify_merkle_proof
+
+    rec = client.get(f"/settlements/{MONTH}", headers=OPERATOR).json()
+    day = rec["daily"][13]["date"]
+    p = client.get(f"/records/{MONTH}/proof", params={"date": day}).json()
+    assert p["leaf"] == rec["baseline_input_hashes"][13] and len(p["proof"]) == 5
+    assert verify_merkle_proof(p["leaf"], p["proof"], p["root"])
+    assert client.get(f"/records/{MONTH}/proof", params={"date": "1999-01-01"}).status_code == 404
+
+
+def test_감사_기록_해시_사슬은_변조를_드러낸다(client):
+    from app.store import get_store
+
+    v = client.get("/admin/audit/verify", headers=OPERATOR).json()
+    assert v["ok"] and v["count"] > 3 and v["broken_at"] is None
+    # 가운데 줄 하나를 몰래 고치면 그 줄부터 어긋난다
+    store = get_store()
+    store.audit[2].actor = "someone-else"
+    v = client.get("/admin/audit/verify", headers=OPERATOR).json()
+    assert not v["ok"] and v["broken_at"] == 2
+
+
+def test_확정이_다시_불려도_배분은_한_번만(client):
+    from app.services import settlement as st
+    from app.store import get_store
+
+    store = get_store()
+    rec = store.latest_settlement(MONTH)
+    n = len(store.distributions)
+    rec.status = "draft"  # 확정 처리가 중간에 끊겨 다시 도는 상황을 흉내
+    st.confirm_settlement(store, MONTH, "test")
+    assert len(store.distributions) == n

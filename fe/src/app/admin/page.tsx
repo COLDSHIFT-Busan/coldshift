@@ -8,7 +8,8 @@
  *   월 마감          초안 만들기(build) → 「N월 마감」을 그대로 입력해야 확정(confirm)
  *                    이미 확정된 달은 정정 버전을 새로 만든다 — 기존 기록은 지우지 않는다
  *   계정             동결 · 해제 (동결 계정은 청약 거절, 5단계에서 토큰 이전도 차단)
- *   감사 기록        모든 변경의 전후 값 — 최근 것부터
+ *   감사 기록        모든 변경의 전후 값 — 최근 것부터. 줄마다 직전 줄 해시를 품은 해시 사슬이라
+ *                    한 줄이라도 고치거나 빼면 「사슬 끊김」으로 드러난다(GET /admin/audit/verify)
  *
  * 시연판은 운영자 한 명이 확정한다. 2인 승인은 아직 없다.
  */
@@ -20,7 +21,7 @@ import { Badge, Button, Card, KV, Notice, PageHeader, Status } from "@/component
 import { SETTLED_MONTH } from "@/lib/demo";
 import { manwon, monthLabel, mw, nf, shortDateTime, shortHash, shortWallet } from "@/lib/format";
 import { useAction, useApi } from "@/lib/hooks";
-import type { AllocationSettings, AuditEntry, Investor, SettlementRecord, Tariff, TerminalInfo } from "@/lib/types";
+import type { AllocationSettings, AuditEntry, AuditVerify, Investor, SettlementRecord, Tariff, TerminalInfo } from "@/lib/types";
 
 /** 이 알림이 오면 운영 화면 전체를 다시 불러온다 */
 const REFRESH = ["demo_reset", "settlement_confirmed", "schedule_decision"];
@@ -355,11 +356,24 @@ function AccountsCard() {
   );
 }
 
-/** 감사 기록 — 누가 언제 무엇을 바꿨는지, 최근 것부터 */
+/** 감사 기록 — 누가 언제 무엇을 바꿨는지, 최근 것부터 + 해시 사슬 점검 결과 */
 function AuditCard() {
   const log = useApi<AuditEntry[]>("/admin/audit?limit=60", REFRESH);
+  const chain = useApi<AuditVerify>("/admin/audit/verify", REFRESH);
   return (
-    <Card title="감사 기록" sub="최근 60건">
+    <Card
+      title="감사 기록"
+      sub="최근 60건"
+      right={
+        chain.data && (
+          <Badge tone={chain.data.ok ? "green" : "red"} dot>
+            {chain.data.ok
+              ? `해시 사슬 정상 · ${chain.data.count}건`
+              : `사슬 끊김 · ${(chain.data.broken_at ?? 0) + 1}번째 줄`}
+          </Badge>
+        )
+      }
+    >
       {!log.data ? (
         <Status loading={log.loading} error={log.error} status={log.status} />
       ) : (
@@ -370,7 +384,10 @@ function AuditCard() {
               <span className="min-w-0">
                 <b className="text-ink">{ACTION_LABEL[a.action] ?? a.action}</b>
                 <span className="num ml-1.5 text-muted">{a.target}</span>
-                <span className="block truncate text-[11.5px] text-faint">{a.actor}</span>
+                <span className="block truncate text-[11.5px] text-faint">
+                  {a.actor}
+                  {a.hash && <span className="num ml-1.5">· {a.hash.slice(0, 8)}</span>}
+                </span>
               </span>
             </li>
           ))}

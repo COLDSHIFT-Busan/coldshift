@@ -54,6 +54,23 @@ from coldshift_ai.hashing import sha256_hex
 sha256_hex({"b": 1, "a": "가"})   # == sha256('{"a":"가","b":1}')
 ```
 
+### 머클 루트 · 해시 사슬
+
+정산 원본 스키마 `coldshift.settlement.v2` 는 v1 에 두 필드를 더한다.
+
+| 필드 | 내용 |
+| --- | --- |
+| `prev_hash` | 바로 앞에 만든 정산 원본 해시 (정산끼리 사슬, 첫 정산은 `null`) |
+| `baseline.input_merkle_root` | 일별 `input_hash` 를 잎으로 한 머클 루트 |
+
+머클 부모는 SHA-256(왼쪽 32바이트 ‖ 오른쪽 32바이트), 홀수 층은 마지막 노드를 복제한다.
+
+```python
+from coldshift_ai.hashing import merkle_root, merkle_proof, verify_merkle_proof
+root = merkle_root(hashes)                       # 30개 → 루트 1개
+verify_merkle_proof(hashes[13], merkle_proof(hashes, 13), root)   # True
+```
+
 ## 5. 가상 터미널 시나리오
 
 `GET /dev/scenario/{date}` 또는 `be/data/seed/scenario_<date>.json`.

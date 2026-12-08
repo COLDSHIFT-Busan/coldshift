@@ -153,6 +153,20 @@ function SettlementScreen({
                 {shortHash(r.original_hash, 12, 12)}
               </div>
             </div>
+            {/* 일별 기준선 입력 30개를 묶은 머클 루트 — 체인 Memo 에 지문과 함께 올라간다 */}
+            <div>
+              <div className="text-[11.5px] font-semibold text-faint">일별 입력 머클 루트</div>
+              <div className="num mt-1 font-semibold text-ink" title={r.baseline_merkle_root}>
+                {shortHash(r.baseline_merkle_root, 12, 12)}
+              </div>
+            </div>
+            {/* 정산 사슬 — 바로 앞 정산 원본의 지문. 중간 기록을 빼거나 바꾸면 여기서 어긋난다 */}
+            <div>
+              <div className="text-[11.5px] font-semibold text-faint">직전 정산 지문</div>
+              <div className="num mt-1 text-ink-2" title={r.prev_hash ?? undefined}>
+                {r.prev_hash ? shortHash(r.prev_hash, 12, 12) : "없음 — 첫 정산"}
+              </div>
+            </div>
             <div>
               <div className="text-[11.5px] font-semibold text-faint">체인 기록</div>
               <div className="mt-1 text-ink">

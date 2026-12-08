@@ -17,6 +17,16 @@
     기준선 · 실측 · 절감액 · 배분을 정규화 JSON 으로 만들어 그 바이트를 그대로 파일로 저장한다.
     파일 바이트의 SHA-256 = original_hash 이므로, 검증 화면(FE-11)에서 파일을 끌어 놓아
     브라우저가 계산한 해시와 바로 비교할 수 있다.
+
+원본 v2 에서 더한 두 가지
+    baseline.input_merkle_root  일별 기준선 입력 해시 30개를 머클 트리로 묶은 루트.
+                                체인 Memo 에는 이 루트만 올리고, 하루치 포함 여부는 형제 해시 5개로 증명한다.
+    prev_hash                   바로 앞에 만든 정산 원본(같은 달 이전 버전 또는 이전 달)의 해시.
+                                정산끼리 사슬로 이어져, 중간 기록을 빼거나 바꾸면 뒤 기록과 어긋난다.
+
+배분 중복 차단
+    같은 (월 · 버전 · 지갑) 배분은 한 번만 만든다. DB 도 같은 묶음을 기본키로 막는다(0001_init.sql).
+    체인 송금은 「배분 기록을 먼저 남기고 → 송금」 순서로 하고, 이미 기록된 묶음은 다시 보내지 않는다.
 """
 
 from __future__ import annotations
@@ -33,7 +43,7 @@ from fastapi import HTTPException, status
 from coldshift_ai import baseline, forecast, optimize
 from coldshift_ai.contracts import Tariff
 from coldshift_ai.cost import peak_slots, price_by_slot
-from coldshift_ai.hashing import canonical_json, sha256_hex
+from coldshift_ai.hashing import canonical_json, merkle_root, sha256_hex
 from coldshift_ai.timeslots import KST, SLOT_HOURS
 
 from .. import config
@@ -42,7 +52,7 @@ from ..models import Allocation, AuditEntry, Distribution, SavingBreakdown, Sett
 from ..sim import DEFAULT_SEED, build_scenario
 from ..store import Store
 
-SCHEMA = "coldshift.settlement.v1"
+SCHEMA = "coldshift.settlement.v2"  # v2: 머클 루트 · prev_hash 추가
 
 
 def _now() -> datetime:
@@ -164,6 +174,11 @@ def build_settlement(store: Store, month: str) -> SettlementRecord:
 
     prev = store.latest_settlement(month)
     version = prev.version + 1 if prev else 1
+    # 정산 사슬 — 월과 상관없이 가장 마지막에 만든 정산 원본을 가리킨다(첫 정산은 None)
+    last = store.last_built_settlement()
+    prev_hash = last.original_hash if last else None
+    input_hashes = [d.input_hash for d in days]
+    input_root = merkle_root(input_hashes)
     tariff = days[0].tariff
     peak = peak_slots(tariff)
 
@@ -175,12 +190,14 @@ def build_settlement(store: Store, month: str) -> SettlementRecord:
         "schema": SCHEMA,
         "month": month,
         "version": version,
+        "prev_hash": prev_hash,
         "terminal_id": days[0].terminal_id,
         "tariff": tariff.model_dump(mode="json"),
         "baseline": {
             "rule": "plug_on_arrival",
             "formula": days[0].formula,
             "params": days[0].params,
+            "input_merkle_root": input_root,
             "daily": [{"date": d.day.isoformat(), "input_hash": d.input_hash, "kw_15m": r3(d.baseline)} for d in days],
         },
         "actual": {
@@ -222,7 +239,9 @@ def build_settlement(store: Store, month: str) -> SettlementRecord:
         allocation=alloc,
         baseline_formula=days[0].formula,
         baseline_params=days[0].params,
-        baseline_input_hashes=[d.input_hash for d in days],
+        baseline_input_hashes=input_hashes,
+        baseline_merkle_root=input_root,
+        prev_hash=prev_hash,
         original_hash=digest,
         original_path=path,
         daily=daily,
@@ -230,7 +249,8 @@ def build_settlement(store: Store, month: str) -> SettlementRecord:
     )
     store.add_settlement(rec)
     store.log(AuditEntry(at=_now(), actor="system", action="settlement.build", target=f"{month}-v{version}",
-                         after={"total_won": saving.total_won, "hash": digest}))
+                         after={"total_won": saving.total_won, "hash": digest, "merkle_root": input_root,
+                                "prev_hash": prev_hash}))
     return rec
 
 
@@ -251,8 +271,10 @@ def confirm_settlement(store: Store, month: str, actor: str) -> SettlementRecord
         rec.status = "confirmed"
         rec.confirmed_at = _now()
 
+        # 이미 만든 (월 · 버전 · 지갑) 배분은 건너뛴다 — 확정이 두 번 불려도 두 번 지급되지 않게
+        done = {(d.month, d.settlement_version, d.wallet) for d in store.distributions}
         for inv in store.investors.values():
-            if inv.tokens <= 0:
+            if inv.tokens <= 0 or (month, rec.version, inv.wallet) in done:
                 continue
             store.distributions.append(Distribution(
                 month=month,

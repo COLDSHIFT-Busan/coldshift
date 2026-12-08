@@ -221,6 +221,10 @@ export interface SettlementRecord {
   baseline_formula: string;
   baseline_params: Record<string, number | string>;
   baseline_input_hashes: string[];
+  /** 일별 기준선 입력 해시의 머클 루트 */
+  baseline_merkle_root: string;
+  /** 바로 앞에 만든 정산 원본 해시 */
+  prev_hash: string | null;
   original_hash: string;
   original_path: string;
   tx_signature: string | null;
@@ -233,8 +237,32 @@ export interface RecordView {
   version: number;
   original_hash: string;
   original_url: string;
+  /** 일별 기준선 입력 해시 30개의 머클 루트 */
+  baseline_merkle_root: string;
+  /** 바로 앞에 만든 정산 원본 해시 — 정산끼리 사슬 (첫 정산은 null) */
+  prev_hash: string | null;
   tx_signature: string | null;
   explorer_url: string | null;
+}
+
+/** GET /records/{month}/proof — 하루치 기준선 입력의 머클 포함 증명 */
+export interface MerkleProof {
+  month: string;
+  version: number;
+  date: string;
+  leaf: string;
+  index: number;
+  /** 아래층부터 형제 해시 · 붙는 쪽 */
+  proof: { hash: string; side: "left" | "right" }[];
+  root: string;
+}
+
+/** GET /admin/audit/verify — 감사 기록 해시 사슬 점검 */
+export interface AuditVerify {
+  ok: boolean;
+  count: number;
+  broken_at: number | null;
+  head: string | null;
 }
 
 // ── 투자자 (S-06) ───────────────────────────────────────────────────
@@ -315,6 +343,9 @@ export interface AuditEntry {
   target: string;
   before: Record<string, unknown> | null;
   after: Record<string, unknown> | null;
+  /** 직전 줄 해시 · 이 줄 해시 — 해시 사슬 */
+  prev_hash: string | null;
+  hash: string | null;
 }
 
 // ── 실시간 알림 ─────────────────────────────────────────────────────
