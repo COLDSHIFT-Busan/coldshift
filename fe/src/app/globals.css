@@ -1,0 +1,106 @@
+@import "tailwindcss";
+
+/*
+ * COLDSHIFT 디자인 토큰 — 피그마 「디자인」 페이지(108:4) 화면 설계 · 브랜드(132:82)와 같은 값.
+ *
+ *   보라  #9945FF  강조 · 버튼 · 선택 (글자는 대비를 위해 #7C3AED)
+ *   초록  #14F195  절감 · 배분 · 완료 (글자는 #008C5A)
+ *   보라→초록 그라디언트는 곡선 · 진행 막대에만 쓴다
+ *   주황 · 빨강은 경고(피크 위험 · 이번 달 최대 · 되돌릴 수 없는 작업)
+ */
+@theme {
+  --color-ink: #14142b;
+  --color-ink-2: #34364a;
+  --color-muted: #6b6e82;
+  --color-faint: #9a9cae;
+  --color-line: #e6e7ee;
+  --color-line-2: #f0f1f5;
+  --color-canvas: #f4f5f8;
+  --color-navy: #0f1330;
+
+  --color-purple: #9945ff;
+  --color-purple-ink: #7c3aed;
+  --color-purple-soft: #f3ecff;
+  --color-green: #14f195;
+  --color-green-ink: #008c5a;
+  --color-green-soft: #e3fcef;
+  --color-orange: #e8590c;
+  --color-orange-soft: #fff1e8;
+  --color-red: #e03131;
+  --color-red-soft: #ffeded;
+
+  --font-sans: var(--font-pretendard), "Pretendard", system-ui, -apple-system, sans-serif;
+}
+
+html {
+  -webkit-text-size-adjust: 100%;
+}
+
+body {
+  background: var(--color-canvas);
+  color: var(--color-ink);
+  font-family: var(--font-sans);
+  letter-spacing: -0.01em;
+}
+
+/* 숫자는 자릿수 폭을 맞춰 표 · 지표가 흔들리지 않게 */
+.num {
+  font-variant-numeric: tabular-nums;
+  letter-spacing: -0.02em;
+}
+
+/* 보라 → 초록 (브랜드 그라디언트) — 곡선 · 진행 막대 전용 */
+.brand-gradient {
+  background-image: linear-gradient(90deg, #9945ff 0%, #14f195 100%);
+}
+
+/* 표 · 목록 안쪽 스크롤바를 얇게 */
+.thin-scroll {
+  scrollbar-width: thin;
+  scrollbar-color: #d5d7e0 transparent;
+}
+
+/* MapLibre 저작권 표시를 화면 톤에 맞게 */
+.maplibregl-ctrl-attrib {
+  font-size: 10px !important;
+  background: rgba(255, 255, 255, 0.75) !important;
+}
+
+@keyframes fade-up {
+  from {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+.fade-up {
+  animation: fade-up 0.35s ease-out both;
+}
+
+/* 재계산으로 바뀐 칸 — 잠깐 보라로 빛났다가 옅은 배경으로 남는다 */
+@keyframes changed-flash {
+  0% {
+    background-color: #e4d2ff;
+  }
+  100% {
+    background-color: #f7f2ff;
+  }
+}
+.changed-flash {
+  animation: changed-flash 1.6s ease-out both;
+}
+
+@keyframes pulse-ring {
+  0% {
+    box-shadow: 0 0 0 0 rgba(153, 69, 255, 0.45);
+  }
+  100% {
+    box-shadow: 0 0 0 10px rgba(153, 69, 255, 0);
+  }
+}
+.pulse-ring {
+  animation: pulse-ring 1.6s ease-out infinite;
+}
