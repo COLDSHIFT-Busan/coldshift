@@ -177,3 +177,23 @@ def test_접안_지연_시_꽂은_컨테이너는_고정하고_나머지만_다�
             assert item.plug_slot == prev.plug_slot  # 이미 꽂은 것은 그대로
         else:
             assert item.plug_slot > fixed_until  # 과거에 꽂을 수는 없다
+
+
+# ── 접안 예측 오차 구간 (리드타임별) ─────────────────────────────────
+
+
+@pytest.mark.parametrize("lead_h", [0.0, 2.0, 4.0, 6.0])
+def test_접안_6시간_이내_오차_반폭은_0_5시간_이하(lead_h):
+    """자문 근거 — 접안 2~6시간 전 도착 예측 오차는 0.5시간 미만"""
+    from coldshift_ai.eta import band_half_width
+
+    assert band_half_width(lead_h) <= 0.5
+
+
+def test_오차_반폭은_리드타임에_따라_넓어지고_상한에서_멈춘다():
+    from coldshift_ai.eta import BAND_CAP_H, band_half_width
+
+    widths = [band_half_width(h) for h in (0, 3, 6, 12, 24, 48, 96)]
+    assert widths == sorted(widths)  # 단조 증가
+    assert band_half_width(96) == BAND_CAP_H  # 멀리서는 평균 오차 상한
+    assert band_half_width(-1) == band_half_width(0)  # 이미 지난 리드타임은 0 으로
