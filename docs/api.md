@@ -121,6 +121,9 @@ GET /records/2026-11/proof?date=2026-11-14
 | `COLDSHIFT_MOCK_AUTH` | `1` | 0 이면 머리글을 무시하고 전부 public (실인증 전 공개 배포 시) |
 | `COLDSHIFT_DEMO_ENDPOINTS` | `1` | 0 이면 `/demo/*` 숨김 |
 | `COLDSHIFT_RECORDS_DIR` | `be/data/records` | 정산 원본 파일 위치 |
+| `SOLANA_RPC` | `https://api.devnet.solana.com` | tx 서명 대조에 쓰는 RPC |
+| `COLDSHIFT_VERIFY_TX` | `1` | tx 서명 등록 때 체인에서 Memo · finalized 를 확인. 오프라인 테스트에서만 `0` |
+| `COLDSHIFT_CHAIN_FILE` | `chain/deployments/devnet.json` | 시연 초기화 뒤 mint 주소 · tx 서명을 다시 붙일 공개 배포 기록 |
 
 ## 저장소
 

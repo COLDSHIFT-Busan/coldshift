@@ -1,16 +1,48 @@
-# chain — Solana 온체인
+# chain — Solana 온체인 (Devnet)
 
-5단계에서 TypeScript 스크립트와 Anchor 프로그램으로 구성한다. 네트워크는 Devnet.
+TypeScript 스크립트로 구성한다. Node 23.6+ 가 `.ts` 를 바로 실행한다(빌드 없음).
 
-| 작업 | 기능 ID | 방식 |
+## 실행
+
+```bash
+cd chain
+npm install
+npm run setup                 # 1회 — Token-2022 발행 · 보관 계좌 · BE 에 mint 등록
+npm run record -- 2026-11     # 확정 정산 지문을 Memo 로 기록 → finalized 확인 → BE 등록
+npm run sync                  # BE 투자자 목록대로 보유 자격(동결 해제) · 보유량 맞추기
+npm run verify -- 2026-11     # 누구나 — 원본 파일 · BE · 체인 Memo 세 값 대조 (키 불필요)
+```
+
+| 환경 변수 | 기본값 | 설명 |
 | --- | --- | --- |
-| 설비 묶음 토큰 발행 | TK-01 · BE-08 | Token-2022 (메타데이터 · Transfer Hook · 동결 권한) |
-| 보유 자격 · 전송 규칙 | TK-02 · 03 · BE-09 | Transfer Hook 프로그램 (Anchor) |
-| 월별 해시 기록 | SV-06 · BE-10 | Memo 트랜잭션 |
-| 배분 실행 | TK-04 · BE-10 | 테스트 토큰 전송 |
-| 계정 동결 | TK-05 | Token-2022 freeze |
+| `SOLANA_RPC` | Devnet 공개 노드 | RPC 주소 |
+| `COLDSHIFT_API` | `http://localhost:8000` | BE 주소 (BE 가 먼저 떠 있어야 한다) |
 
-지갑 키 파일(`*-keypair.json`)은 `.gitignore` 로 제외되어 있다.
+수수료용 SOL: Devnet RPC 에어드롭은 막혀 있다. 처음 `npm run setup` 이 알려 주는 운영자 주소로
+https://faucet.solana.com 에서 Devnet SOL 을 받은 뒤 다시 실행한다.
+
+| 파일 | 내용 | 레포 |
+| --- | --- | --- |
+| `.keys/operator-keypair.json` | 운영자 키 (발행 · 동결 권한 · Memo 서명) | 제외 (`.gitignore`) |
+| `deployments/devnet.json` | mint 주소 · Memo tx 서명 · slot — 공개값 | 포함 — 누구나 대조 |
+
+BE 는 시연 초기화 때 `deployments/devnet.json` 을 다시 읽어, 지문이 같은 확정 정산에만 tx 서명을 붙인다.
+
+## 기능과 방식
+
+| 작업 | 기능 ID | 방식 | 스크립트 |
+| --- | --- | --- | --- |
+| 설비 묶음 토큰 발행 | TK-01 · BE-08 | Token-2022 + TokenMetadata (발행량 100,000 · 소수 0) | `setup.ts` |
+| 보유 자격 | TK-02 · 03 · BE-09 | Token-2022 DefaultAccountState = Frozen — 새 계좌는 얼어 있고, 본인 확인 지갑만 운영자가 해제 | `sync-holdings.ts` |
+| 계정 동결 | TK-05 | Token-2022 freeze — 받기 · 보내기 모두 막힘 | `sync-holdings.ts` |
+| 월별 지문 기록 | SV-06 · BE-10 | Memo 트랜잭션 → finalized 대기 → 체인에서 다시 읽어 대조 → BE 등록 | `record.ts` |
+| 누구나 대조 | SV-07 | 원본 파일 SHA-256 · BE 기록 · 체인 Memo · finalized 확인 | `verify.ts` |
+
+**Transfer Hook 대신 기본 동결을 쓴 이유** — 보유 자격 없는 지갑은 계좌가 얼어 있어 받지도 보내지도 못한다.
+같은 효과를 별도 프로그램 배포 없이 얻는다. 1인 한도처럼 전송마다 따지는 규칙은 Hook 프로그램 단계에서 더한다.
+
+**배분금 지급** — 배분금은 원화(증권사 · 은행 계좌)로 지급하고, 체인에는 그 근거(정산 지문 · 머클 루트)를 남긴다.
+토큰은 「누가 몇 개를 가졌는가」의 장부다.
 
 ## Memo 에 올리는 값
 
@@ -25,8 +57,8 @@ coldshift:settlement:<YYYY-MM>:v<버전>:<원본 SHA-256>:<일별 입력 머클 
 ## 배분 실행 순서 — 중복 지급 차단
 
 1. BE 가 정산 확정 때 (월 · 버전 · 지갑) 배분 내역을 먼저 기록한다. 같은 묶음은 한 번만 생긴다(DB 기본키 · BE 검사).
-2. 스크립트는 기록된 묶음만 보내고, 보낸 묶음은 tx 서명을 붙여 다시 보내지 않는다.
-3. 투자자가 많아지면 한 번에 모두 보내는 방식 대신, 투자자가 자기 몫을 직접 받아 가는 청구(Pull) 방식으로 바꾼다.
+2. 지급은 기록된 묶음만 하고, 지급한 묶음에는 지급 표시를 남겨 다시 지급하지 않는다. 체인 Memo 는 정산마다 한 번만 보낸다(`record.ts` 가 같은 지문이면 재사용).
+3. 배분을 체인 토큰(스테이블코인 등)으로 바꿀 때는, 한 번에 모두 보내는 방식 대신 투자자가 자기 몫을 직접 받아 가는 청구(Pull) 방식으로 한다 — 투자자가 늘어도 한 트랜잭션이 커지지 않는다.
 
 ## 개인정보와 공개 장부의 경계
 

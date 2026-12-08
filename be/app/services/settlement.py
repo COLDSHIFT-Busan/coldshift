@@ -51,6 +51,7 @@ from ..events import broker
 from ..models import Allocation, AuditEntry, Distribution, SavingBreakdown, SettlementRecord
 from ..sim import DEFAULT_SEED, build_scenario
 from ..store import Store
+from .chain import build_memo, verify_memo_tx
 
 SCHEMA = "coldshift.settlement.v2"  # v2: 머클 루트 · prev_hash 추가
 
@@ -294,11 +295,25 @@ def confirm_settlement(store: Store, month: str, actor: str) -> SettlementRecord
 
 
 def attach_tx(store: Store, month: str, signature: str, actor: str) -> SettlementRecord:
-    """체인 스크립트가 Memo 기록 뒤 tx 서명을 붙인다 (BE-10). 서명은 한 번만 붙일 수 있다."""
+    """
+    체인 스크립트가 Memo 기록 뒤 tx 서명을 붙인다 (BE-10). 서명은 한 번만 붙일 수 있다.
+
+    넘겨받은 서명을 그대로 믿지 않는다 — config.VERIFY_TX 가 켜져 있으면 체인에서 트랜잭션을 직접 읽어
+    finalized 여부와 Memo 본문(월 · 버전 · 원본 지문 · 머클 루트)을 확인한 뒤에만 붙인다(services/chain.py).
+    """
+    rec = store.latest_settlement(month)
+    if rec is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, f"정산이 없습니다: {month}")
+    if rec.status != "confirmed":
+        raise HTTPException(status.HTTP_409_CONFLICT, "확정된 정산에만 체인 기록을 붙일 수 있습니다")
+    slot = None
+    if config.VERIFY_TX:
+        # 네트워크 호출은 잠금 밖에서 — 다른 요청을 붙잡지 않도록
+        slot = verify_memo_tx(signature, build_memo(rec.month, rec.version, rec.original_hash, rec.baseline_merkle_root))
+
     with store.lock:
-        rec = store.latest_settlement(month)
-        if rec is None:
-            raise HTTPException(status.HTTP_404_NOT_FOUND, f"정산이 없습니다: {month}")
+        if store.latest_settlement(month) is not rec:
+            raise HTTPException(status.HTTP_409_CONFLICT, "확인하는 사이 새 버전이 생겼습니다. 다시 기록하세요")
         if rec.tx_signature:
             raise HTTPException(status.HTTP_409_CONFLICT, "이미 tx 서명이 있습니다")
         rec.tx_signature = signature
@@ -306,5 +321,5 @@ def attach_tx(store: Store, month: str, signature: str, actor: str) -> Settlemen
             if dist.month == month and dist.settlement_version == rec.version:
                 dist.tx_signature = signature
         store.log(AuditEntry(at=_now(), actor=actor, action="settlement.tx", target=f"{month}-v{rec.version}",
-                             after={"tx": signature}))
+                             after={"tx": signature, "slot": slot, "verified": config.VERIFY_TX}))
     return rec

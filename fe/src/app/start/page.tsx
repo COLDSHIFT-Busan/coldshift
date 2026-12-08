@@ -22,8 +22,9 @@ import { useSession } from "@/lib/session";
 const SLIDES = [
   {
     img: "/onboarding/1.webp",
-    title: "몰리는 전력을\n피크 밖으로 옮깁니다",
-    body: "부산항 냉동 컨테이너가 저녁에 한꺼번에 켜지는 전력을 AI 가 다른 시간으로 나눕니다. 화물 온도는 허용 범위 안에서 지킵니다.",
+    // 「가장 많이 쓴다」 · 「한꺼번에」는 시간대별 실측 근거가 없어 쓰지 않는다 — 도착 시간에 맞춰 쓰는 구조만 말한다
+    title: "비싼 시간의 전력을\n다른 시간으로 옮깁니다",
+    body: "냉동 컨테이너는 요금이 아니라 배 도착 시간에 맞춰 전기를 씁니다. 가장 비싼 저녁 6~9시에도 내려오는 대로 꽂히는 전력을 AI 가 다른 시간으로 나눕니다. 화물 온도는 허용 범위 안에서 지킵니다.",
   },
   {
     img: "/onboarding/2.webp",
@@ -43,11 +44,11 @@ export default function StartPage() {
   const [step, setStep] = useState(-1); // -1 = 스플래시, 0~2 = 슬라이드
 
   /** 온보딩을 마쳤다고 남기고 이동 */
-  const finish = (to: "investor" | "public") => {
+  const finish = async (to: "investor" | "public") => {
     localStorage.setItem("coldshift.onboarded", "1");
     if (to === "investor") {
       setRole("investor");
-      connectWallet(); // 시연판 모의 지갑 — 5단계에서 Phantom 연결로 바뀐다
+      await connectWallet(); // Phantom 이 있으면 Phantom, 없으면 모의 지갑
       router.replace("/investor");
     } else {
       setRole("public");
@@ -121,7 +122,7 @@ export default function StartPage() {
             <button onClick={() => finish("public")} className="h-[52px] rounded-[14px] border border-white/30 text-[15px] font-semibold text-white">
               먼저 둘러보기
             </button>
-            <p className="text-center text-[11.5px] text-white/50">시연판 — 모의 지갑을 쓰며 실제 자산은 오가지 않습니다</p>
+            <p className="text-center text-[11.5px] text-white/50">솔라나 Devnet(시험망) — 실제 자산은 오가지 않습니다</p>
           </div>
         ) : (
           <button onClick={() => setStep(step + 1)} className="mt-7 h-[52px] w-full rounded-[14px] bg-white text-[16px] font-bold text-ink">

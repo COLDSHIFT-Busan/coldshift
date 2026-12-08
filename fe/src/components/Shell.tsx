@@ -137,11 +137,11 @@ export function Shell({ children }: { children: ReactNode }) {
 }
 
 // ──────────────────────────────────────────────────────────────────────
-// 시연 조작판 — 역할 전환 · 모의 지갑 · 초기화 · 지연 이벤트
+// 시연 조작판 — 역할 전환 · 지갑(Phantom 또는 모의) · 초기화 · 지연 이벤트
 // ──────────────────────────────────────────────────────────────────────
 
 function DemoPanel() {
-  const { role, setRole, wallet, connectWallet, disconnectWallet, live } = useSession();
+  const { role, setRole, wallet, walletKind, connectWallet, disconnectWallet, live } = useSession();
   const [busy, setBusy] = useState<string | null>(null);
   const [msg, setMsg] = useState<string | null>(null);
 
@@ -197,7 +197,7 @@ function DemoPanel() {
       </select>
 
       <div className="mt-2 flex items-center justify-between text-[11.5px]">
-        <span className="text-faint">모의 지갑</span>
+        <span className="text-faint">{walletKind === "phantom" ? "Phantom" : "모의 지갑"}</span>
         {wallet ? (
           <button onClick={disconnectWallet} className="num font-semibold text-ink-2 hover:text-red" title="연결 해제">
             {shortWallet(wallet)}

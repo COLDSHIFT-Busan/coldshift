@@ -1,0 +1,26 @@
+{
+  "name": "coldshift-chain",
+  "version": "0.1.0",
+  "private": true,
+  "description": "COLDSHIFT 솔라나 Devnet 스크립트 — 토큰 발행 · 보유 자격 · 정산 지문 Memo 기록 · 대조",
+  "type": "module",
+  "engines": {
+    "node": ">=23.6"
+  },
+  "scripts": {
+    "setup": "node scripts/setup.ts",
+    "sync": "node scripts/sync-holdings.ts",
+    "record": "node scripts/record.ts",
+    "verify": "node scripts/verify.ts",
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "@solana/spl-memo": "^0.3.1",
+    "@solana/spl-token": "^0.4.15",
+    "@solana/web3.js": "^1.99.0"
+  },
+  "devDependencies": {
+    "@types/node": "^24.0.0",
+    "typescript": "^5.9.0"
+  }
+}

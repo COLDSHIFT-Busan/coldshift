@@ -34,6 +34,18 @@ DEMO_ENDPOINTS = os.getenv("COLDSHIFT_DEMO_ENDPOINTS", "1") == "1"
 # 정산 원본 파일 보관 위치 (Supabase Storage 연동 전까지 로컬 폴더)
 RECORDS_DIR = os.getenv("COLDSHIFT_RECORDS_DIR", os.path.join(os.path.dirname(__file__), "..", "data", "records"))
 
+# ── 솔라나 Devnet ──
+# 체인 RPC — tx 서명 등록 때 Memo 를 직접 읽어 대조한다
+SOLANA_RPC = os.getenv("SOLANA_RPC", "https://api.devnet.solana.com")
+# 1 이면 tx 서명 등록(POST /admin/settlements/{월}/tx) 때 체인에서 Memo 를 읽어 지문 · 루트 · finalized 를 확인한다.
+# 오프라인 테스트에서만 0 으로 끈다
+VERIFY_TX = os.getenv("COLDSHIFT_VERIFY_TX", "1") == "1"
+# chain 스크립트가 남긴 공개 배포 기록(mint 주소 · Memo tx 서명). 시연 초기화 뒤 다시 붙인다
+CHAIN_FILE = os.getenv(
+    "COLDSHIFT_CHAIN_FILE",
+    os.path.join(os.path.dirname(__file__), "..", "..", "chain", "deployments", "devnet.json"),
+)
+
 # ──────────────────────────────────────────────────────────────────────
 # 시연 시나리오
 # ──────────────────────────────────────────────────────────────────────

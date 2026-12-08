@@ -5,6 +5,11 @@
  *
  * FE-01 역할 전환: 시연판은 사이드바 아래 「보는 사람」 선택으로 역할을 바꾼다.
  * 역할 · 지갑은 브라우저 localStorage 에만 둔다(서버로 보내는 것은 요청 머리글뿐).
+ *
+ * 지갑 연결
+ *   Phantom 이 설치돼 있으면 Phantom 에 연결을 요청해 실제 솔라나 주소(Devnet)를 쓴다.
+ *   없으면 브라우저가 만든 모의 주소로 대신한다 — 화면에 「모의 지갑」으로 표시한다.
+ *   Phantom 주소는 chain 스크립트(npm run sync)가 보유 자격 해제 · 토큰 전송까지 실제로 한다.
  */
 
 import { createContext, useCallback, useContext, useEffect, useMemo, useState, useSyncExternalStore } from "react";
@@ -29,10 +34,14 @@ export const ROLE_LABEL: Record<Role, string> = {
   public: "누구나",
 };
 
+/** 지갑 종류 — phantom: 실제 솔라나 주소 · mock: 시연용 모의 주소 */
+export type WalletKind = "phantom" | "mock";
+
 interface Session extends Caller {
   setRole: (r: Role) => void;
-  /** 모의 지갑 연결 — 5단계에서 Phantom 연결로 바꾼다 */
-  connectWallet: () => string;
+  walletKind: WalletKind | null;
+  /** 지갑 연결 — Phantom 이 있으면 Phantom, 없으면 모의 지갑. 연결된 주소를 돌려준다 */
+  connectWallet: () => Promise<string>;
   disconnectWallet: () => void;
   /** 마지막으로 받은 실시간 알림. 화면은 이 값이 바뀌면 다시 불러온다 */
   lastEvent: LiveEvent | null;
@@ -50,13 +59,27 @@ function mockWallet(): string {
   return Array.from(bytes, (b) => B58[b % B58.length]).join("");
 }
 
+/** Phantom 이 페이지에 넣어 주는 객체 중 쓰는 부분만 */
+interface PhantomProvider {
+  isPhantom?: boolean;
+  connect: () => Promise<{ publicKey: { toString: () => string } }>;
+  disconnect: () => Promise<void>;
+}
+
+function phantom(): PhantomProvider | null {
+  const w = window as unknown as { phantom?: { solana?: PhantomProvider } };
+  const p = w.phantom?.solana;
+  return p?.isPhantom ? p : null;
+}
+
 // ── 저장된 세션 — localStorage 를 외부 저장소로 보고 구독한다 ──────────
 interface Stored {
   role: Role;
   wallet: string | null;
+  walletKind: WalletKind | null;
 }
 
-const DEFAULT: Stored = { role: "terminal", wallet: null };
+const DEFAULT: Stored = { role: "terminal", wallet: null, walletKind: null };
 const listeners = new Set<() => void>();
 let cache: { raw: string | null; value: Stored } | null = null;
 
@@ -66,7 +89,7 @@ function readStored(): Stored {
   let value = DEFAULT;
   try {
     const s = JSON.parse(raw ?? "null");
-    if (s?.role) value = { role: s.role, wallet: s.wallet ?? null };
+    if (s?.role) value = { role: s.role, wallet: s.wallet ?? null, walletKind: s.wallet ? (s.walletKind ?? "mock") : null };
   } catch {
     /* 저장값이 깨졌으면 기본값으로 시작 */
   }
@@ -92,7 +115,7 @@ const noop = () => () => {};
 
 export function SessionProvider({ children }: { children: React.ReactNode }) {
   // 서버 렌더에서는 기본값, 브라우저에서는 저장값 — 하이드레이션 뒤 저장값으로 바뀐다
-  const { role, wallet } = useSyncExternalStore(subscribe, readStored, () => DEFAULT);
+  const { role, wallet, walletKind } = useSyncExternalStore(subscribe, readStored, () => DEFAULT);
   const ready = useSyncExternalStore(noop, () => true, () => false);
   const [lastEvent, setLastEvent] = useState<LiveEvent | null>(null);
   const [live, setLive] = useState(false);
@@ -115,16 +138,33 @@ export function SessionProvider({ children }: { children: React.ReactNode }) {
   }, []);
 
   const setRole = useCallback((r: Role) => writeStored({ ...readStored(), role: r }), []);
-  const connectWallet = useCallback(() => {
-    const w = readStored().wallet ?? mockWallet();
-    writeStored({ ...readStored(), wallet: w });
+  const connectWallet = useCallback(async () => {
+    const cur = readStored();
+    if (cur.wallet) return cur.wallet; // 이미 연결됨
+    const p = phantom();
+    if (p) {
+      try {
+        // Phantom 창에서 사용자가 승인해야 주소를 준다. 거절하면 모의 지갑으로 넘어가지 않고 그대로 끝낸다
+        const { publicKey } = await p.connect();
+        const w = publicKey.toString();
+        writeStored({ ...readStored(), wallet: w, walletKind: "phantom" });
+        return w;
+      } catch {
+        return "";
+      }
+    }
+    const w = mockWallet();
+    writeStored({ ...readStored(), wallet: w, walletKind: "mock" });
     return w;
   }, []);
-  const disconnectWallet = useCallback(() => writeStored({ ...readStored(), wallet: null }), []);
+  const disconnectWallet = useCallback(() => {
+    if (readStored().walletKind === "phantom") phantom()?.disconnect().catch(() => {});
+    writeStored({ ...readStored(), wallet: null, walletKind: null });
+  }, []);
 
   const value = useMemo(
-    () => ({ role, wallet, setRole, connectWallet, disconnectWallet, lastEvent, live, ready }),
-    [role, wallet, setRole, connectWallet, disconnectWallet, lastEvent, live, ready],
+    () => ({ role, wallet, walletKind, setRole, connectWallet, disconnectWallet, lastEvent, live, ready }),
+    [role, wallet, walletKind, setRole, connectWallet, disconnectWallet, lastEvent, live, ready],
   );
   return <Ctx.Provider value={value}>{children}</Ctx.Provider>;
 }

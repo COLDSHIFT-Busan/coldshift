@@ -5,7 +5,7 @@
  *
  * 상품을 보고 청약하고, 매달 실적 연동 배분을 받는다. PC 와 모바일(375) 같은 화면을 쓴다.
  *
- *   지갑 연결  시연판은 모의 지갑(브라우저가 만든 주소). 5단계에서 Phantom 연결로 바꾼다
+ *   지갑 연결  Phantom 이 있으면 Phantom(Devnet 실제 주소), 없으면 브라우저가 만든 모의 지갑
  *   본인 확인  모의 KYC — 통과한 지갑만 청약 · 보유할 수 있다(보유 자격 등록)
  *   청약       BE 가 자격 → 동결 → 남은 수량 → 연간 한도 순으로 검사하고, 거절도 사유와 함께 돌려준다
  *   배분       확정된 정산마다 보유 토큰 × 토큰 1개당 배분액. 원본 지문으로 근거를 확인할 수 있다
@@ -26,7 +26,7 @@ import type { Distribution, Investor, Portfolio, Product, SubscriptionResult } f
 const REFRESH = ["demo_reset", "settlement_confirmed"];
 
 export default function InvestorPage() {
-  const { wallet, connectWallet } = useSession();
+  const { wallet, walletKind, connectWallet } = useSession();
 
   return (
     <Shell>
@@ -38,7 +38,7 @@ export default function InvestorPage() {
             <span className="inline-flex h-10 items-center gap-2 rounded-[10px] border border-line bg-white px-3 text-[13px]">
               <span className="h-2 w-2 rounded-full bg-green" />
               <b className="num">{shortWallet(wallet)}</b>
-              <span className="text-faint">Devnet · 모의 지갑</span>
+              <span className="text-faint">Devnet · {walletKind === "phantom" ? "Phantom" : "모의 지갑"}</span>
             </span>
           ) : (
             <Button kind="primary" onClick={connectWallet}>
@@ -58,7 +58,7 @@ function ConnectFirst({ onConnect }: { onConnect: () => void }) {
     <Card>
       <div className="py-8 text-center">
         <div className="text-[17px] font-bold">지갑을 연결하면 보유 · 배분 내역이 보입니다</div>
-        <p className="mt-2 text-[13px] text-muted">시연판은 브라우저가 만든 모의 지갑을 씁니다. 실제 자산은 오가지 않습니다.</p>
+        <p className="mt-2 text-[13px] text-muted">Phantom 이 있으면 Devnet 주소로 연결하고, 없으면 모의 지갑을 씁니다. 실제 자산은 오가지 않습니다.</p>
         <Button kind="primary" size="lg" className="mt-5" onClick={onConnect}>
           지갑 연결하고 시작
         </Button>
@@ -179,7 +179,21 @@ function ProductCard({ p }: { p: Product }) {
         <KV k={p.last_month ? `${monthLabel(p.last_month)} 수익률` : "지난달 수익률"}>
           {p.last_month_yield_pct !== null ? `${p.last_month_yield_pct.toFixed(2)}%` : "—"}
         </KV>
-        <KV k="토큰 주소">{p.mint ? shortHash(p.mint, 4, 4) : "발행 전 (Devnet)"}</KV>
+        <KV k="토큰 주소">
+          {p.mint ? (
+            // Token-2022 mint — 탐색기에서 발행량 · 메타데이터 · 기본 동결 설정을 누구나 확인
+            <a
+              href={`https://explorer.solana.com/address/${p.mint}?cluster=devnet`}
+              target="_blank"
+              rel="noreferrer"
+              className="num text-purple-ink underline"
+            >
+              {shortHash(p.mint, 4, 4)} ↗
+            </a>
+          ) : (
+            "발행 전 (Devnet)"
+          )}
+        </KV>
       </div>
     </Card>
   );

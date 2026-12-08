@@ -262,3 +262,59 @@ def test_확정이_다시_불려도_배분은_한_번만(client):
     rec.status = "draft"  # 확정 처리가 중간에 끊겨 다시 도는 상황을 흉내
     st.confirm_settlement(store, MONTH, "test")
     assert len(store.distributions) == n
+
+
+# ── 체인 연동 (tx 서명 대조 · 배포 기록 재적용) ──────────────────────────
+
+
+def test_tx_서명은_체인_Memo_가_맞아야_붙는다(client, monkeypatch):
+    from fastapi import HTTPException
+
+    from app.services import chain, settlement
+
+    rec = client.get(f"/settlements/{MONTH}", headers=OPERATOR).json()
+    expected = chain.build_memo(MONTH, rec["version"], rec["original_hash"], rec["baseline_merkle_root"])
+    seen = {}
+
+    def fake_verify(sig, memo):
+        seen["memo"] = memo
+        if sig.startswith("BAD"):
+            raise HTTPException(422, "체인 Memo 가 이 정산과 다릅니다")
+        return 123
+
+    monkeypatch.setattr(settlement.config, "VERIFY_TX", True)
+    monkeypatch.setattr(settlement, "verify_memo_tx", fake_verify)
+
+    bad = client.post(f"/admin/settlements/{MONTH}/tx", json={"signature": "BAD" + "x" * 60}, headers=OPERATOR)
+    assert bad.status_code == 422 and seen["memo"] == expected
+    assert client.get(f"/records/{MONTH}").json()["tx_signature"] is None
+
+    good = client.post(f"/admin/settlements/{MONTH}/tx", json={"signature": "G" * 64}, headers=OPERATOR)
+    assert good.status_code == 200 and good.json()["tx_signature"] == "G" * 64
+
+
+def test_시연_초기화는_배포_기록의_서명을_지문이_같을_때만_붙인다(client, monkeypatch, tmp_path):
+    import json
+
+    from app.services import chain, demo
+
+    rec = client.get(f"/settlements/{MONTH}", headers=OPERATOR).json()
+    path = tmp_path / "devnet.json"
+    path.write_text(json.dumps({
+        "mint": "MintAddr1111111111111111111111111111111111",
+        "memos": [
+            {"month": MONTH, "version": rec["version"], "original_hash": rec["original_hash"], "signature": "S" * 64, "slot": 1},
+            {"month": "2026-10", "version": 1, "original_hash": "0" * 64, "signature": "T" * 64, "slot": 2},
+        ],
+    }), encoding="utf-8")
+    monkeypatch.setattr(chain.config, "CHAIN_FILE", str(path))
+    demo.reset()
+    assert client.get(f"/records/{MONTH}").json()["tx_signature"] == "S" * 64
+    assert client.get("/products", headers=investor()).json()[0]["mint"].startswith("MintAddr")
+
+    # 지문이 다르면 붙이지 않는다
+    data = json.loads(path.read_text(encoding="utf-8"))
+    data["memos"][0]["original_hash"] = "f" * 64
+    path.write_text(json.dumps(data), encoding="utf-8")
+    demo.reset()
+    assert client.get(f"/records/{MONTH}").json()["tx_signature"] is None

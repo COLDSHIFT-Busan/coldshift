@@ -6,6 +6,7 @@ reset() 이 만드는 상태
     2. 가상 투자자 6명 청약 (보유 자격 등록 → 청약)             → 토큰 보유 분포
     3. 시연자 지갑(있으면) 본인 확인 + 1,000개 청약             → S-06 에서 내 배분이 보이게
     4. 지난달(DEMO_SETTLED_MONTH) 정산 생성 · 확정              → S-05 · S-07, 배분 스냅샷
+    5. chain/deployments/devnet.json 의 mint 주소 · Memo tx 서명 다시 붙이기 (지문이 같을 때만)
 
 가상 투자자 지갑은 실제 주소가 아닌 ‘DEMO-’ 접두어 문자열로 구분한다.
 """
@@ -18,6 +19,7 @@ from ..models import SubscriptionRequest
 from ..store import Store, reset_store
 from .investors import PRODUCT_ID, kyc_mock, subscribe
 from .schedules import recalc, run_daily
+from .chain import apply_deployment
 from .settlement import build_settlement, confirm_settlement
 
 # 가상 투자자 6명 × 9,000개 (1인 연간 한도 1억 원 = 10,000개 안쪽)
@@ -41,6 +43,7 @@ def reset(wallet: str | None = None) -> Store:
 
     build_settlement(store, config.DEMO_SETTLED_MONTH)
     confirm_settlement(store, config.DEMO_SETTLED_MONTH, actor="system")
+    apply_deployment(store)
 
     broker.publish("demo_reset", {"wallet": wallet})
     return store
