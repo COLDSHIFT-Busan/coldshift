@@ -1,0 +1,52 @@
+# COLDSHIFT
+
+부산항 냉동 컨테이너의 전력 피크를 옮기고, 그 절감 성과를 솔라나에 기록해 설비 투자자와 나누는 RWA 서비스.
+부산 블록체인 해커톤 2026 · Track 01 Busan RWA 출품작.
+
+```
+배 도착 예측 → 시간별 전력 곡선 → 순서표(피크 이동) → 기준선 대비 절감 검증 → 토큰 보유자 배분
+```
+
+> 시연판(MVP)입니다. 부산신항 공개 수치를 바탕으로 만든 가상 터미널 1곳의 데이터를 쓰며,
+> 실제 터미널 연동 · 실거래는 범위 밖입니다. 가정값 목록은 시나리오 JSON 의 `assumptions` 에 있습니다.
+
+## 저장소 구조
+
+| 폴더 | 내용 | 기술 |
+| --- | --- | --- |
+| `ai/` | 접안 예측 · 전력 곡선 · 기준선 · 순서표 최적화 (상태 없는 순수 함수) | Python, OR-Tools, LightGBM |
+| `be/` | API · 가상 터미널 · 정산 엔진 · 원본 해시 | FastAPI, Supabase |
+| `chain/` | 토큰 발행 · 월별 해시 기록 · 배분 · Transfer Hook | TypeScript, Anchor, Token-2022 |
+| `fe/` | 터미널 운영 · 투자자 · 검증 · 관리자 화면 | Next.js, Tailwind, Recharts |
+| `docs/` | 데이터 계약 · 산정식 | — |
+
+## 시작하기
+
+Python 3.11 이상.
+
+```bash
+python -m venv .venv
+source .venv/Scripts/activate        # macOS/Linux: source .venv/bin/activate
+
+cd be
+pip install -r requirements.txt      # ai 패키지도 함께 설치된다
+
+python -m pytest ../ai/tests tests   # 테스트
+python -m scripts.generate_seed      # 가상 터미널 시나리오 → be/data/seed/
+uvicorn app.main:app --reload        # http://localhost:8000/docs
+```
+
+## 공통 규약
+
+- 하루 곡선은 15분 슬롯 96칸, 인덱스 0 = 00:00, 72 = 18:00 (최대부하 시간 시작)
+- 시각은 KST(+09:00), 전력 kW · 에너지 kWh · 금액 원(정수)
+- 해시는 정규화 JSON(키 정렬 · 공백 없음 · UTF-8)의 SHA-256
+
+자세한 내용은 [docs/contracts.md](docs/contracts.md), AI 엔진의 식과 계수는 [docs/ai-engine.md](docs/ai-engine.md).
+
+## 팀
+
+| 이름 | 역할 |
+| --- | --- |
+| 조창래 | 디자인 · FE · BE · AI |
+| 송정현 | 기획 · 데이터 분석 |

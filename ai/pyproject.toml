@@ -1,0 +1,25 @@
+[build-system]
+requires = ["setuptools>=69"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "coldshift-ai"
+version = "0.2.0"
+description = "COLDSHIFT 예측 · 기준선 · 순서표 엔진"
+requires-python = ">=3.11"
+dependencies = [
+    "pydantic>=2.7",
+    "numpy>=1.26",
+    "ortools>=9.10",     # 순서표 최적화 (CP-SAT)
+]
+
+[project.optional-dependencies]
+# 과거 지연 기록이 쌓이면 지연 보정 모델을 LightGBM + SHAP 로 교체 (eta.DelayModel)
+ml = ["lightgbm>=4.3", "shap>=0.45"]
+dev = ["pytest>=8"]
+
+[tool.setuptools.packages.find]
+include = ["coldshift_ai*"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

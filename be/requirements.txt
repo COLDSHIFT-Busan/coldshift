@@ -1,0 +1,11 @@
+# COLDSHIFT 백엔드 의존성
+#   설치:  pip install -r requirements.txt   (be 폴더에서 실행)
+
+# AI 패키지 — 같은 저장소의 ai 폴더를 편집 가능 모드로 설치
+-e ../ai[dev]
+
+fastapi>=0.115
+uvicorn[standard]>=0.30
+pydantic>=2.7
+pytest>=8
+httpx>=0.27          # FastAPI TestClient 가 사용
