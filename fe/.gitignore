@@ -43,3 +43,6 @@ next-env.d.ts
 
 .vercel
 .env*
+
+# 빌드 때 node_modules 에서 복사하는 지도 워커 (scripts/copy-maplibre-worker.mjs)
+/public/maplibre/

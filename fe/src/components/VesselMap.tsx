@@ -3,7 +3,7 @@
 /**
  * 선박 위치 지도 (S-01 「지도」 탭 · OP-01).
  *
- *   바탕     Esri Light Gray (키 불필요) — 피그마 지도 화면(147:128)과 같은 바탕
+ *   바탕     OpenFreeMap Positron 벡터 지도 (키 불필요) — 피그마 지도 화면(147:128)과 같은 연회색 톤
  *   회색 점선  지나온 항적(track)
  *   주황 점선  남은 경로(route) — 예측 도착 시각에 부두에 닿는다
  *   재생 막대  기준 시각부터 마지막 도착까지 배 위치를 시간에 따라 움직인다
@@ -19,7 +19,12 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { hhmm } from "@/lib/format";
 import type { PositionsView, TrackPoint, VesselPosition } from "@/lib/types";
 
-const TILES = "https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Light_Gray_Base/MapServer/tile/{z}/{y}/{x}";
+// 바탕 지도 — OpenFreeMap Positron (전 세계 벡터 지도 · 키 불필요 · 고해상도 화면에서도 선명)
+// 예전 Esri 256px 래스터는 확대 · 레티나에서 흐려 교체했다
+const STYLE = "https://tiles.openfreemap.org/styles/positron";
+
+// 지도 워커 주소 — scripts/copy-maplibre-worker.mjs 가 public/maplibre/ 에 복사해 둔 파일
+const WORKER_PATH = "/maplibre/maplibre-gl-worker.mjs";
 
 /** 시각 t(ms)에 배가 있는 위치 — 항적 + 경로 점 사이를 직선 보간한다. */
 function positionAt(points: TrackPoint[], t: number): [number, number] {
@@ -84,15 +89,11 @@ export function VesselMap({ data, selected, onSelect }: { data: PositionsView; s
   // 지도 만들기 (한 번)
   useEffect(() => {
     if (!box.current) return;
+    // 번들러가 워커 파일을 내보내지 않으므로 정적 파일 주소를 직접 알려 준다 (없으면 지도가 빈 화면)
+    maplibregl.setWorkerUrl(new URL(WORKER_PATH, window.location.origin).href);
     const m = new maplibregl.Map({
       container: box.current,
-      style: {
-        version: 8,
-        sources: {
-          base: { type: "raster", tiles: [TILES], tileSize: 256, attribution: "지도 © Esri · 위치는 시연용 가상 항적" },
-        },
-        layers: [{ id: "base", type: "raster", source: "base" }],
-      },
+      style: STYLE,
       center: [data.port.lon - 0.6, data.port.lat - 0.9],
       zoom: 6.4,
       attributionControl: { compact: true },
@@ -101,6 +102,18 @@ export function VesselMap({ data, selected, onSelect }: { data: PositionsView; s
     map.current = m;
 
     m.on("load", () => {
+      // 지명은 한국어 한 줄로 — Positron 기본은 「영문 + 현지어」 두 줄이라 화면이 번잡하다 (한국어 이름이 없으면 기본 이름)
+      for (const layer of m.getStyle().layers ?? []) {
+        if (layer.type === "symbol" && m.getLayoutProperty(layer.id, "text-field") !== undefined) {
+          m.setLayoutProperty(layer.id, "text-field", ["coalesce", ["get", "name:ko"], ["get", "name"]]);
+        }
+      }
+
+      // 모든 배의 항적 · 경로 · 부두가 한 화면에 들어오게 범위를 맞춘다
+      const bounds = new maplibregl.LngLatBounds([data.port.lon, data.port.lat], [data.port.lon, data.port.lat]);
+      data.vessels.forEach((v) => [...v.track, ...v.route].forEach((p) => bounds.extend([p.lon, p.lat])));
+      m.fitBounds(bounds, { padding: { top: 70, bottom: 40, left: 40, right: 150 }, duration: 0, maxZoom: 9 });
+
       const lines = (key: "track" | "route") => ({
         type: "FeatureCollection" as const,
         features: data.vessels.map((v) => ({
@@ -158,7 +171,8 @@ export function VesselMap({ data, selected, onSelect }: { data: PositionsView; s
   return (
     <div className="flex h-full flex-col">
       <div className="relative min-h-[360px] flex-1 overflow-hidden rounded-[12px] border border-line">
-        <div ref={box} className="absolute inset-0" />
+        {/* 위치는 인라인으로 준다 — maplibre CSS 의 .maplibregl-map{position:relative} 가 Tailwind absolute 를 덮어써 높이 0 이 되던 문제 */}
+        <div ref={box} style={{ position: "absolute", inset: 0 }} />
         <div className="absolute top-3 left-3 z-10 flex gap-3 rounded-[8px] bg-white/90 px-3 py-1.5 text-[11.5px] text-muted shadow-sm">
           <span className="inline-flex items-center gap-1.5">
             <span className="w-4 border-t-2 border-dashed border-[#8E91A5]" />

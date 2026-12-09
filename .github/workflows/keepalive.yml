@@ -1,0 +1,17 @@
+# 백엔드 깨워 두기 — Render 무료 서버는 15분 동안 요청이 없으면 잠든다.
+# 10분마다 /health 를 호출해 심사 · 시연 기간에 첫 접속이 늦거나 끊겨 보이지 않게 한다.
+# GitHub 예약 실행은 몇 분 늦게 돌 수 있어 「거의 항상」 켜 둔다. 완전 상시 가동은 Render 유료 플랜.
+name: 백엔드 깨워 두기
+
+on:
+  schedule:
+    - cron: "*/10 * * * *"
+  workflow_dispatch: # Actions 화면에서 바로 실행해 볼 수 있게
+
+jobs:
+  ping:
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - name: /health 호출 (잠들어 있으면 깨어날 때까지 최대 90초 대기)
+        run: curl -fsS --max-time 90 --retry 2 https://coldshift-api.onrender.com/health
