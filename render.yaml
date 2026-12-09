@@ -1,0 +1,24 @@
+# Render 배포 설계도 — 백엔드(FastAPI) 1개
+#   Render 대시보드 → New → Blueprint → 이 저장소 선택 → Apply
+#   화면(Next.js)은 Vercel 에 따로 올린다 (fe 폴더, NEXT_PUBLIC_API_URL 에 이 서버 주소)
+services:
+  - type: web
+    name: coldshift-api
+    runtime: docker
+    dockerfilePath: ./be/Dockerfile
+    dockerContext: .
+    plan: free
+    region: singapore          # 한국과 가장 가까운 지역
+    healthCheckPath: /health
+    autoDeploy: true
+    envVars:
+      # 화면 주소(Vercel). 쉼표로 여러 개
+      - key: COLDSHIFT_CORS_ORIGINS
+        value: https://coldshift-rosy.vercel.app,http://localhost:3000
+      # 시연판 그대로 — 모의 인증 · 시연 초기화 엔드포인트 사용
+      - key: COLDSHIFT_MOCK_AUTH
+        value: "1"
+      - key: COLDSHIFT_DEMO_ENDPOINTS
+        value: "1"
+      - key: COLDSHIFT_SCHEDULER
+        value: "0"

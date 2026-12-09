@@ -1,0 +1,15 @@
+# 백엔드 이미지에 넣지 않을 것 — 용량 · 비밀값 차단
+**/node_modules
+**/.next
+**/__pycache__
+**/*.egg-info
+.venv
+.git
+fe
+chain/.keys
+**/*-keypair.json
+**/.env
+**/.env.*
+be/data/records
+be/tests
+ai/tests

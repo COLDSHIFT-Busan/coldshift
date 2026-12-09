@@ -37,3 +37,6 @@ be/data/records/
 .idea/
 .DS_Store
 Thumbs.db
+
+# ── Vercel CLI 연결 정보 ──
+.vercel
